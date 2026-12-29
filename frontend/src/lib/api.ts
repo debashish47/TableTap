@@ -33,28 +33,53 @@ export class ApiError extends Error {
 interface RequestOptions extends Omit<RequestInit, 'body'> {
   timeoutMs?: number;
   body?: unknown;
+  csrfToken?: string;
+}
+
+const CSRF_COOKIE_NAME = 'tabletap_csrf';
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return null;
+  }
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
 }
 
 /**
  * Lightweight API helper aligned with TableTap's JSON envelope contract.
- * Uses cookie credentials so session tokens never live in localStorage.
+ * Uses HttpOnly cookie credentials + session-bound CSRF header (never localStorage).
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { timeoutMs = 8000, body, headers, signal, ...rest } = options;
+  const { timeoutMs = 8000, body, headers, signal, csrfToken, method = 'GET', ...rest } = options;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
 
   const forwardAbort = () => controller.abort();
   signal?.addEventListener('abort', forwardAbort);
 
+  const upperMethod = method.toUpperCase();
+  const resolvedCSRF = MUTATING_METHODS.has(upperMethod)
+    ? (csrfToken ?? readCookie(CSRF_COOKIE_NAME))
+    : null;
+
   try {
     const response = await fetch(path, {
       ...rest,
+      method: upperMethod,
       credentials: 'include',
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(resolvedCSRF ? { 'X-CSRF-Token': resolvedCSRF } : {}),
         ...headers,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -92,4 +117,141 @@ export interface HealthReadyResponse {
 
 export function fetchBackendReadiness(signal?: AbortSignal): Promise<HealthReadyResponse> {
   return apiRequest<HealthReadyResponse>('/health/ready', { signal });
+}
+
+export type StaffRole = 'ADMIN' | 'WAITER' | 'KITCHEN';
+
+export interface StaffIdentity {
+  id: string;
+  restaurant_id: string;
+  restaurant_slug: string;
+  name: string;
+  role: StaffRole;
+}
+
+export interface LoginResponse {
+  staff: StaffIdentity;
+  csrf_token: string;
+}
+
+export function staffLogin(input: {
+  restaurant_slug: string;
+  phone_number: string;
+  password: string;
+}): Promise<LoginResponse> {
+  return apiRequest<LoginResponse>('/api/v1/staff/auth/login', {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export function staffLogout(csrfToken?: string): Promise<{ logged_out: boolean }> {
+  return apiRequest<{ logged_out: boolean }>('/api/v1/staff/auth/logout', {
+    method: 'POST',
+    csrfToken,
+  });
+}
+
+export function fetchStaffMe(signal?: AbortSignal): Promise<StaffIdentity> {
+  return apiRequest<StaffIdentity>('/api/v1/staff/auth/me', { signal });
+}
+
+export interface StaffListItem {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  masked_phone: string;
+  role: StaffRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export function fetchStaffUsers(signal?: AbortSignal): Promise<StaffListItem[]> {
+  return apiRequest<StaffListItem[]>('/api/v1/admin/staff', { signal });
+}
+
+export function createStaffUser(
+  input: {
+    name: string;
+    phone_number: string;
+    role: StaffRole;
+    password: string;
+  },
+  csrfToken?: string,
+): Promise<StaffListItem> {
+  return apiRequest<StaffListItem>('/api/v1/admin/staff', {
+    method: 'POST',
+    body: input,
+    csrfToken,
+  });
+}
+
+export interface DiningTable {
+  id: string;
+  restaurant_id: string;
+  table_number: string;
+  display_name: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QRGeneratedResult {
+  table: DiningTable;
+  qr_token: string;
+}
+
+export function fetchTables(signal?: AbortSignal): Promise<DiningTable[]> {
+  return apiRequest<DiningTable[]>('/api/v1/staff/tables', { signal });
+}
+
+export function createTable(
+  input: { table_number: string; display_name?: string },
+  csrfToken?: string,
+): Promise<QRGeneratedResult> {
+  return apiRequest<QRGeneratedResult>('/api/v1/staff/tables', {
+    method: 'POST',
+    body: input,
+    csrfToken,
+  });
+}
+
+export function updateTable(
+  id: string,
+  input: { table_number?: string; display_name?: string; is_active?: boolean },
+  csrfToken?: string,
+): Promise<DiningTable> {
+  return apiRequest<DiningTable>(`/api/v1/staff/tables/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input,
+    csrfToken,
+  });
+}
+
+export function regenerateTableQR(id: string, csrfToken?: string): Promise<QRGeneratedResult> {
+  return apiRequest<QRGeneratedResult>(
+    `/api/v1/staff/tables/${encodeURIComponent(id)}/qr/regenerate`,
+    {
+      method: 'POST',
+      csrfToken,
+    },
+  );
+}
+
+export interface PublicQRContext {
+  restaurant: {
+    id: string;
+    name: string;
+  };
+  table: {
+    id: string;
+    display_name: string;
+  };
+  ordering_available: boolean;
+}
+
+export function lookupPublicQR(qrToken: string, signal?: AbortSignal): Promise<PublicQRContext> {
+  return apiRequest<PublicQRContext>(`/api/v1/public/qr/${encodeURIComponent(qrToken)}`, {
+    signal,
+  });
 }
