@@ -664,3 +664,40 @@ export function fetchMyOrders(signal?: AbortSignal): Promise<Order[]> {
     csrfCookieName: CUSTOMER_CSRF_COOKIE,
   });
 }
+
+// --- Phase 5: Waiter & Kitchen staff order operations ---
+
+export function fetchStaffOrders(
+  params?: { status?: string; tableSessionId?: string },
+  signal?: AbortSignal,
+): Promise<Order[]> {
+  const qs = new URLSearchParams();
+  if (params?.status) {
+    qs.set('status', params.status);
+  }
+  if (params?.tableSessionId) {
+    qs.set('table_session_id', params.tableSessionId);
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<Order[]>(`/api/v1/staff/orders${suffix}`, { signal });
+}
+
+export function updateStaffOrderStatus(
+  orderId: string,
+  status: string,
+  reason?: string,
+  csrfToken?: string,
+): Promise<Order> {
+  return apiRequest<Order>(`/api/v1/staff/orders/${encodeURIComponent(orderId)}/status`, {
+    method: 'PATCH',
+    body: { status, ...(reason ? { reason } : {}) },
+    csrfToken,
+  });
+}
+
+export function markOrderServed(orderId: string, csrfToken?: string): Promise<Order> {
+  return apiRequest<Order>(`/api/v1/staff/orders/${encodeURIComponent(orderId)}/served`, {
+    method: 'PATCH',
+    csrfToken,
+  });
+}

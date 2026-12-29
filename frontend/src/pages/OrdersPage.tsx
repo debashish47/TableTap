@@ -52,7 +52,13 @@ export function OrdersPage() {
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    return () => controller.abort();
+    const interval = window.setInterval(() => {
+      void load(controller.signal);
+    }, 5000);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
   }, [load]);
 
   return (

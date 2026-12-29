@@ -8,11 +8,13 @@ import { AdminStaffPage } from './pages/AdminStaffPage';
 import { CartPage } from './pages/CartPage';
 import { GuestMenuPage } from './pages/GuestMenuPage';
 import { HomePage } from './pages/HomePage';
+import { KitchenPage } from './pages/KitchenPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { QrLandingPage } from './pages/QrLandingPage';
 import { StaffLoginPage } from './pages/StaffLoginPage';
 import { TablesPage } from './pages/TablesPage';
+import { WaiterOrdersPage } from './pages/WaiterOrdersPage';
 
 export function App() {
   return (
@@ -33,6 +35,26 @@ export function App() {
                   <RequireStaff roles={['ADMIN', 'WAITER', 'KITCHEN']}>
                     <StaffNav>
                       <TablesPage />
+                    </StaffNav>
+                  </RequireStaff>
+                }
+              />
+              <Route
+                path="/staff/orders"
+                element={
+                  <RequireStaff roles={['ADMIN', 'WAITER']}>
+                    <StaffNav>
+                      <WaiterOrdersPage />
+                    </StaffNav>
+                  </RequireStaff>
+                }
+              />
+              <Route
+                path="/staff/kitchen"
+                element={
+                  <RequireStaff roles={['ADMIN', 'KITCHEN']}>
+                    <StaffNav>
+                      <KitchenPage />
                     </StaffNav>
                   </RequireStaff>
                 }

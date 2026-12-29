@@ -63,6 +63,16 @@ export function StaffNav({ children }: { children: ReactNode }) {
           <Link to="/staff/tables" className={linkClass('/staff/tables')}>
             Tables
           </Link>
+          {(staff.role === 'WAITER' || staff.role === 'ADMIN') && (
+            <Link to="/staff/orders" className={linkClass('/staff/orders')}>
+              Orders
+            </Link>
+          )}
+          {(staff.role === 'KITCHEN' || staff.role === 'ADMIN') && (
+            <Link to="/staff/kitchen" className={linkClass('/staff/kitchen')}>
+              Kitchen
+            </Link>
+          )}
           {staff.role === 'ADMIN' && (
             <>
               <Link to="/admin/menu" className={linkClass('/admin/menu')}>
