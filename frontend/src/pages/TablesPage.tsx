@@ -31,6 +31,7 @@ export function TablesPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [revealedQR, setRevealedQR] = useState<QRGeneratedResult | null>(null);
+  const [copiedQR, setCopiedQR] = useState(false);
   const [activatedKey, setActivatedKey] = useState<{
     tableName: string;
     result: StaffActivateResult;
@@ -74,6 +75,7 @@ export function TablesPage() {
         csrfToken,
       );
       setTables((prev) => [...prev, res.table]);
+      setCopiedQR(false);
       setRevealedQR(res);
       setTableNumber('');
       setDisplayName('');
@@ -107,6 +109,7 @@ export function TablesPage() {
     try {
       const res = await regenerateTableQR(table.id, csrfToken);
       setTables((prev) => prev.map((t) => (t.id === res.table.id ? res.table : t)));
+      setCopiedQR(false);
       setRevealedQR(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to regenerate QR code.');
@@ -212,6 +215,32 @@ export function TablesPage() {
             </p>
             <QRCodeSVG value={qrUrl} size={220} level="M" includeMargin />
             <p className="mt-4 text-xs text-stone-500">Scan to view menu &amp; place your order</p>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-amber-200 bg-white p-3 print:hidden">
+            <p className="text-xs font-medium text-stone-600">
+              Guest page link (for local testing)
+            </p>
+            <p className="mt-1 break-all font-mono text-xs text-stone-800">{qrUrl}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <a
+                href={qrUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
+              >
+                Open Guest Page
+              </a>
+              <Button
+                variant="secondary"
+                className="px-3 py-1.5 text-xs"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(qrUrl).then(() => setCopiedQR(true));
+                }}
+              >
+                {copiedQR ? 'Copied!' : 'Copy Link'}
+              </Button>
+            </div>
           </div>
         </Card>
       )}

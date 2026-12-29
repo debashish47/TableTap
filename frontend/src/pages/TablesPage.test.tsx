@@ -86,6 +86,11 @@ describe('TablesPage', () => {
       expect(screen.getByText('QR Code — Table 7')).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: /print qr/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open guest page/i })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/q/opaque-token-one-time-secret'),
+    );
+    expect(screen.getByRole('button', { name: /copy link/i })).toBeInTheDocument();
     expect(document.querySelector('svg')).toBeInTheDocument();
   });
 
