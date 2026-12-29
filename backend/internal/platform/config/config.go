@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -18,24 +20,34 @@ const (
 
 // Config holds validated runtime configuration loaded from environment variables.
 type Config struct {
-	AppEnv               string
-	HTTPAddr             string
-	LogLevel             string
-	ReadTimeout          time.Duration
-	WriteTimeout         time.Duration
-	IdleTimeout          time.Duration
-	ShutdownTimeout      time.Duration
-	MaxRequestBodyBytes  int64
-	AllowedOrigins       []string
-	DatabaseURL          string
-	DBMaxOpenConns       int
-	DBMaxIdleConns       int
-	DBConnMaxLifetime    time.Duration
-	DBAutoMigrate        bool
-	StaffSessionTTL      time.Duration
-	StaffCookieName      string
-	CSRFCookieName       string
-	LoginRateLimitPerMin int
+	AppEnv                  string
+	HTTPAddr                string
+	LogLevel                string
+	ReadTimeout             time.Duration
+	WriteTimeout            time.Duration
+	IdleTimeout             time.Duration
+	ShutdownTimeout         time.Duration
+	MaxRequestBodyBytes     int64
+	AllowedOrigins          []string
+	DatabaseURL             string
+	DBMaxOpenConns          int
+	DBMaxIdleConns          int
+	DBConnMaxLifetime       time.Duration
+	DBAutoMigrate           bool
+	StaffSessionTTL         time.Duration
+	StaffCookieName         string
+	CSRFCookieName          string
+	LoginRateLimitPerMin    int
+	OTPHMACSecret           []byte
+	OTPProvider             string
+	OTPTTL                  time.Duration
+	OTPResendCooldown       time.Duration
+	OTPMaxAttempts          int
+	CustomerSessionTTL      time.Duration
+	CustomerCookieName      string
+	CustomerCSRFCookieName  string
+	ActivationKeyTTL        time.Duration
+	ActivationKeyMaxAttempt int
 }
 
 // IsProduction reports whether the service is running in production mode.
@@ -98,6 +110,30 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	otpTTL, err := parseDuration(get("OTP_TTL", "5m"), "OTP_TTL")
+	if err != nil {
+		return Config{}, err
+	}
+	otpCooldown, err := parseDuration(get("OTP_RESEND_COOLDOWN", "30s"), "OTP_RESEND_COOLDOWN")
+	if err != nil {
+		return Config{}, err
+	}
+	otpMaxAttempts, err := parseInt(get("OTP_MAX_ATTEMPTS", "5"), "OTP_MAX_ATTEMPTS")
+	if err != nil {
+		return Config{}, err
+	}
+	customerSessionTTL, err := parseDuration(get("CUSTOMER_SESSION_TTL", "24h"), "CUSTOMER_SESSION_TTL")
+	if err != nil {
+		return Config{}, err
+	}
+	activationKeyTTL, err := parseDuration(get("ACTIVATION_KEY_TTL", "5m"), "ACTIVATION_KEY_TTL")
+	if err != nil {
+		return Config{}, err
+	}
+	activationKeyMaxAttempts, err := parseInt(get("ACTIVATION_KEY_MAX_ATTEMPTS", "5"), "ACTIVATION_KEY_MAX_ATTEMPTS")
+	if err != nil {
+		return Config{}, err
+	}
 	autoMigrate, err := parseBool(get("DB_AUTO_MIGRATE", "false"), "DB_AUTO_MIGRATE")
 	if err != nil {
 		return Config{}, err
@@ -110,26 +146,51 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 	databaseURL := get("DATABASE_URL", "")
 	staffCookieName := get("STAFF_COOKIE_NAME", "tabletap_staff_session")
 	csrfCookieName := get("CSRF_COOKIE_NAME", "tabletap_csrf")
+	customerCookieName := get("CUSTOMER_COOKIE_NAME", "tabletap_customer_session")
+	customerCSRFCookieName := get("CUSTOMER_CSRF_COOKIE_NAME", "tabletap_customer_csrf")
+	otpProvider := strings.ToLower(get("OTP_PROVIDER", "local"))
+	otpSecretRaw := get("OTP_HMAC_SECRET", "")
+	var otpSecret []byte
+	if otpSecretRaw != "" {
+		otpSecret = []byte(otpSecretRaw)
+	} else if appEnv != EnvProduction {
+		// Ephemeral CSPRNG key in non-production avoids hardcoded secrets in source control.
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err != nil {
+			return Config{}, fmt.Errorf("generate ephemeral dev OTP key: %w", err)
+		}
+		otpSecret = []byte(base64.RawStdEncoding.EncodeToString(buf))
+	}
 
 	cfg := Config{
-		AppEnv:               appEnv,
-		HTTPAddr:             httpAddr,
-		LogLevel:             logLevel,
-		ReadTimeout:          readTimeout,
-		WriteTimeout:         writeTimeout,
-		IdleTimeout:          idleTimeout,
-		ShutdownTimeout:      shutdownTimeout,
-		MaxRequestBodyBytes:  maxBody,
-		AllowedOrigins:       allowedOrigins,
-		DatabaseURL:          databaseURL,
-		DBMaxOpenConns:       maxOpenConns,
-		DBMaxIdleConns:       maxIdleConns,
-		DBConnMaxLifetime:    connMaxLifetime,
-		DBAutoMigrate:        autoMigrate,
-		StaffSessionTTL:      staffSessionTTL,
-		StaffCookieName:      staffCookieName,
-		CSRFCookieName:       csrfCookieName,
-		LoginRateLimitPerMin: loginRateLimit,
+		AppEnv:                  appEnv,
+		HTTPAddr:                httpAddr,
+		LogLevel:                logLevel,
+		ReadTimeout:             readTimeout,
+		WriteTimeout:            writeTimeout,
+		IdleTimeout:             idleTimeout,
+		ShutdownTimeout:         shutdownTimeout,
+		MaxRequestBodyBytes:     maxBody,
+		AllowedOrigins:          allowedOrigins,
+		DatabaseURL:             databaseURL,
+		DBMaxOpenConns:          maxOpenConns,
+		DBMaxIdleConns:          maxIdleConns,
+		DBConnMaxLifetime:       connMaxLifetime,
+		DBAutoMigrate:           autoMigrate,
+		StaffSessionTTL:         staffSessionTTL,
+		StaffCookieName:         staffCookieName,
+		CSRFCookieName:          csrfCookieName,
+		LoginRateLimitPerMin:    loginRateLimit,
+		OTPHMACSecret:           otpSecret,
+		OTPProvider:             otpProvider,
+		OTPTTL:                  otpTTL,
+		OTPResendCooldown:       otpCooldown,
+		OTPMaxAttempts:          otpMaxAttempts,
+		CustomerSessionTTL:      customerSessionTTL,
+		CustomerCookieName:      customerCookieName,
+		CustomerCSRFCookieName:  customerCSRFCookieName,
+		ActivationKeyTTL:        activationKeyTTL,
+		ActivationKeyMaxAttempt: activationKeyMaxAttempts,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -193,6 +254,35 @@ func (c Config) Validate() error {
 	}
 	if c.LoginRateLimitPerMin <= 0 {
 		errs = append(errs, errors.New("LOGIN_RATE_LIMIT_PER_MIN must be positive"))
+	}
+	if c.OTPTTL <= 0 {
+		errs = append(errs, errors.New("OTP_TTL must be positive"))
+	}
+	if c.OTPResendCooldown < 0 {
+		errs = append(errs, errors.New("OTP_RESEND_COOLDOWN must not be negative"))
+	}
+	if c.OTPMaxAttempts <= 0 {
+		errs = append(errs, errors.New("OTP_MAX_ATTEMPTS must be positive"))
+	}
+	if c.CustomerSessionTTL <= 0 {
+		errs = append(errs, errors.New("CUSTOMER_SESSION_TTL must be positive"))
+	}
+	if c.CustomerCookieName == "" || c.CustomerCSRFCookieName == "" {
+		errs = append(errs, errors.New("customer cookie names must not be empty"))
+	}
+	if c.ActivationKeyTTL <= 0 {
+		errs = append(errs, errors.New("ACTIVATION_KEY_TTL must be positive"))
+	}
+	if c.ActivationKeyMaxAttempt <= 0 {
+		errs = append(errs, errors.New("ACTIVATION_KEY_MAX_ATTEMPTS must be positive"))
+	}
+	if c.IsProduction() {
+		if len(c.OTPHMACSecret) < 32 {
+			errs = append(errs, errors.New("OTP_HMAC_SECRET must be at least 32 bytes in production"))
+		}
+		if c.OTPProvider == "local" || c.OTPProvider == "dev" || c.OTPProvider == "" {
+			errs = append(errs, errors.New("OTP_PROVIDER must be a real SMS provider in production"))
+		}
 	}
 
 	if c.DatabaseURL == "" {

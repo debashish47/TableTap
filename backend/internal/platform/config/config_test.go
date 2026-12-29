@@ -84,6 +84,8 @@ func TestLoadValidProductionConfig(t *testing.T) {
 		"APP_ENV":         "production",
 		"DATABASE_URL":    "postgres://user:pass@db.internal:5432/tabletap?sslmode=verify-full",
 		"ALLOWED_ORIGINS": "https://app.example.com, https://staff.example.com",
+		"OTP_HMAC_SECRET": "0123456789abcdef0123456789abcdef",
+		"OTP_PROVIDER":    "msg91",
 	}))
 	if err != nil {
 		t.Fatalf("expected valid production config, got error: %v", err)
@@ -93,5 +95,17 @@ func TestLoadValidProductionConfig(t *testing.T) {
 	}
 	if len(cfg.AllowedOrigins) != 2 {
 		t.Fatalf("expected 2 origins, got %d", len(cfg.AllowedOrigins))
+	}
+}
+
+func TestLoadProductionRejectsDevOTPSettings(t *testing.T) {
+	_, err := LoadFromLookup(mapLookup(map[string]string{
+		"APP_ENV":         "production",
+		"DATABASE_URL":    "postgres://user:pass@db.internal:5432/tabletap?sslmode=require",
+		"ALLOWED_ORIGINS": "https://app.example.com",
+		"OTP_PROVIDER":    "local",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "OTP_HMAC_SECRET") || !strings.Contains(err.Error(), "OTP_PROVIDER") {
+		t.Fatalf("expected OTP production validation errors, got: %v", err)
 	}
 }
