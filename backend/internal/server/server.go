@@ -10,6 +10,7 @@ import (
 	"github.com/tabletap/backend/internal/platform/config"
 	"github.com/tabletap/backend/internal/platform/health"
 	"github.com/tabletap/backend/internal/platform/httpx"
+	"github.com/tabletap/backend/internal/realtime"
 	"github.com/tabletap/backend/internal/staff"
 	"github.com/tabletap/backend/internal/table"
 )
@@ -25,6 +26,7 @@ type Dependencies struct {
 	SessionHandler  *table.SessionHandler
 	MenuHandler     *menu.Handler
 	OrderHandler    *order.Handler
+	RealtimeHandler *realtime.Handler
 }
 
 // New constructs the configured HTTP handler and server timeouts.
@@ -79,6 +81,10 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 			mux.Handle("POST /api/v1/admin/menu/items/{id}/customization-groups", chain(http.HandlerFunc(deps.MenuHandler.CreateCustomizationGroup), requireAuth, staff.RequireCSRF, requireAdmin))
 			mux.Handle("POST /api/v1/admin/customization-groups/{id}/options", chain(http.HandlerFunc(deps.MenuHandler.CreateCustomizationOption), requireAuth, staff.RequireCSRF, requireAdmin))
 		}
+
+		if deps.RealtimeHandler != nil {
+			mux.Handle("GET /api/v1/staff/ws", chain(http.HandlerFunc(deps.RealtimeHandler.StaffStream), requireAuth))
+		}
 	}
 
 	if deps.IdentityService != nil && deps.IdentityHandler != nil {
@@ -104,6 +110,10 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 			mux.Handle("POST /api/v1/orders", chain(http.HandlerFunc(deps.OrderHandler.PlaceOrder), requireCustomer, identity.RequireCSRF))
 			mux.Handle("GET /api/v1/orders/{order_id}", chain(http.HandlerFunc(deps.OrderHandler.GetOrder), requireCustomer))
 			mux.Handle("GET /api/v1/customers/me/orders", chain(http.HandlerFunc(deps.OrderHandler.ListMyOrders), requireCustomer))
+		}
+
+		if deps.RealtimeHandler != nil {
+			mux.Handle("GET /api/v1/customer/ws", chain(http.HandlerFunc(deps.RealtimeHandler.CustomerStream), requireCustomer))
 		}
 	}
 

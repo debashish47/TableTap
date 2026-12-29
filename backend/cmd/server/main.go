@@ -20,6 +20,7 @@ import (
 	"github.com/tabletap/backend/internal/platform/database"
 	"github.com/tabletap/backend/internal/platform/logger"
 	"github.com/tabletap/backend/internal/platform/migrate"
+	"github.com/tabletap/backend/internal/realtime"
 	"github.com/tabletap/backend/internal/restaurant"
 	"github.com/tabletap/backend/internal/server"
 	"github.com/tabletap/backend/internal/staff"
@@ -115,6 +116,9 @@ func main() {
 		SecureCookies:     cfg.IsProduction(),
 	})
 
+	realtimeHub := realtime.NewHub(500)
+	realtimeHandler := realtime.NewHandler(realtimeHub, cfg.AllowedOrigins, log)
+
 	tableRepo := table.NewPostgresRepository(db)
 	tableSvc := table.NewService(tableRepo, auditor)
 	tableHandler := table.NewHandler(tableSvc)
@@ -125,7 +129,7 @@ func main() {
 		KeyTTL:      cfg.ActivationKeyTTL,
 		MaxAttempts: cfg.ActivationKeyMaxAttempt,
 	})
-	sessionHandler := table.NewSessionHandler(sessionSvc)
+	sessionHandler := table.NewSessionHandler(sessionSvc, realtimeHub)
 
 	menuRepo := menu.NewPostgresRepository(db)
 	menuSvc := menu.NewService(menuRepo, auditor)
@@ -139,7 +143,7 @@ func main() {
 
 	orderRepo := order.NewPostgresRepository(db)
 	orderSvc := order.NewService(orderRepo, auditor, order.DefaultTaxBPS)
-	orderHandler := order.NewHandler(orderSvc)
+	orderHandler := order.NewHandler(orderSvc, realtimeHub)
 
 	srv := server.New(cfg, log, server.Dependencies{
 		Pinger:          db,
@@ -151,6 +155,7 @@ func main() {
 		SessionHandler:  sessionHandler,
 		MenuHandler:     menuHandler,
 		OrderHandler:    orderHandler,
+		RealtimeHandler: realtimeHandler,
 	})
 
 	errCh := make(chan error, 1)

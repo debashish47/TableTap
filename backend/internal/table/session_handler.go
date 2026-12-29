@@ -9,20 +9,23 @@ import (
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/platform/httpx"
 	"github.com/tabletap/backend/internal/platform/security"
+	"github.com/tabletap/backend/internal/realtime"
 	"github.com/tabletap/backend/internal/staff"
 )
 
 // SessionHandler exposes staff table-activation/closure and guest join/current-session endpoints.
 type SessionHandler struct {
 	svc             *SessionService
+	pub             realtime.Publisher
 	joinIPLimiter   *security.RateLimiter
 	joinUserLimiter *security.RateLimiter
 }
 
 // NewSessionHandler constructs a SessionHandler.
-func NewSessionHandler(svc *SessionService) *SessionHandler {
+func NewSessionHandler(svc *SessionService, pub realtime.Publisher) *SessionHandler {
 	return &SessionHandler{
 		svc:             svc,
+		pub:             pub,
 		joinIPLimiter:   security.NewRateLimiter(20, time.Minute),
 		joinUserLimiter: security.NewRateLimiter(10, 5*time.Minute),
 	}
@@ -85,6 +88,11 @@ func (h *SessionHandler) StaffCloseSession(w http.ResponseWriter, r *http.Reques
 		}
 		writeServiceError(w, err)
 		return
+	}
+	if h.pub != nil {
+		h.pub.Publish(realtime.RestaurantTopic(p.RestaurantID), realtime.NewEvent(realtime.EventTableSessionClosed, map[string]any{
+			"table_session_id": sessionID,
+		}))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": SessionStatusClosed}, nil)
 }

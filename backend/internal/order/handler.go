@@ -8,17 +8,19 @@ import (
 
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/platform/httpx"
+	"github.com/tabletap/backend/internal/realtime"
 	"github.com/tabletap/backend/internal/staff"
 )
 
 // Handler exposes guest order creation, retrieval, and history endpoints.
 type Handler struct {
 	svc *Service
+	pub realtime.Publisher
 }
 
 // NewHandler constructs an order Handler.
-func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc}
+func NewHandler(svc *Service, pub realtime.Publisher) *Handler {
+	return &Handler{svc: svc, pub: pub}
 }
 
 type placeOrderRequest struct {
@@ -56,6 +58,16 @@ func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
+	} else if h.pub != nil {
+		// Publish only AFTER the database transaction has committed and never on idempotent replay.
+		ev := realtime.NewEvent(realtime.EventOrderCreated, map[string]any{
+			"order_id":         ord.ID,
+			"order_number":     ord.OrderNumber,
+			"status":           ord.Status,
+			"table_session_id": ord.TableSessionID,
+		})
+		h.pub.Publish(realtime.RestaurantTopic(ord.RestaurantID), ev)
+		h.pub.Publish(realtime.CustomerTopic(cust.CustomerID), ev)
 	}
 	httpx.WriteJSON(w, status, ord, map[string]bool{"idempotent_replay": replayed})
 }
@@ -135,6 +147,8 @@ func (h *Handler) UpdateOrderStatus(w http.ResponseWriter, r *http.Request) {
 		writeOrderError(w, err)
 		return
 	}
+	h.publishStatusChanged(ord)
+	ord.CustomerID = ""
 	httpx.WriteJSON(w, http.StatusOK, ord, nil)
 }
 
@@ -150,7 +164,25 @@ func (h *Handler) MarkServed(w http.ResponseWriter, r *http.Request) {
 		writeOrderError(w, err)
 		return
 	}
+	h.publishStatusChanged(ord)
+	ord.CustomerID = ""
 	httpx.WriteJSON(w, http.StatusOK, ord, nil)
+}
+
+func (h *Handler) publishStatusChanged(ord Order) {
+	if h.pub == nil {
+		return
+	}
+	ev := realtime.NewEvent(realtime.EventOrderStatusChanged, map[string]any{
+		"order_id":         ord.ID,
+		"order_number":     ord.OrderNumber,
+		"status":           ord.Status,
+		"table_session_id": ord.TableSessionID,
+	})
+	h.pub.Publish(realtime.RestaurantTopic(ord.RestaurantID), ev)
+	if ord.CustomerID != "" {
+		h.pub.Publish(realtime.CustomerTopic(ord.CustomerID), ev)
+	}
 }
 
 func writeOrderError(w http.ResponseWriter, err error) {

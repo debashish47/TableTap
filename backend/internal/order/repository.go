@@ -412,11 +412,11 @@ func (r *PostgresRepository) TransitionStatusTx(ctx context.Context, p staff.Pri
 		    rejection_reason = COALESCE($4, rejection_reason),
 		    updated_at = NOW()
 		WHERE id = $1 AND restaurant_id = $2
-		RETURNING id, restaurant_id, table_session_id, order_number, status, currency,
+		RETURNING id, restaurant_id, table_session_id, customer_id, order_number, status, currency,
 		          subtotal_minor, tax_minor, service_charge_minor, discount_minor, total_minor,
 		          COALESCE(special_instructions, ''), COALESCE(rejection_reason, ''), created_at, updated_at
 	`, orderID, p.RestaurantID, toStatus, rejectionPtr).Scan(
-		&ord.ID, &ord.RestaurantID, &ord.TableSessionID, &ord.OrderNumber, &ord.Status, &ord.Currency,
+		&ord.ID, &ord.RestaurantID, &ord.TableSessionID, &ord.CustomerID, &ord.OrderNumber, &ord.Status, &ord.Currency,
 		&ord.SubtotalMinor, &ord.TaxMinor, &ord.ServiceChargeMinor, &ord.DiscountMinor, &ord.TotalMinor,
 		&ord.SpecialInstructions, &ord.RejectionReason, &ord.CreatedAt, &ord.UpdatedAt,
 	)
