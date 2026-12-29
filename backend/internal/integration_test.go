@@ -13,6 +13,7 @@ import (
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/menu"
 	"github.com/tabletap/backend/internal/notification"
+	"github.com/tabletap/backend/internal/order"
 	"github.com/tabletap/backend/internal/platform/audit"
 	"github.com/tabletap/backend/internal/platform/migrate"
 	"github.com/tabletap/backend/internal/platform/security"
@@ -69,8 +70,8 @@ func TestPostgresEndToEndPhases1And2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migrate.Up failed: %v", err)
 	}
-	if applied != 4 {
-		t.Fatalf("expected 4 migrations applied, got %d", applied)
+	if applied != 5 {
+		t.Fatalf("expected 5 migrations applied, got %d", applied)
 	}
 	appliedAgain, err := migrate.Up(ctx, db, migrations.FS)
 	if err != nil || appliedAgain != 0 {
@@ -280,5 +281,94 @@ func TestPostgresEndToEndPhases1And2(t *testing.T) {
 	guestMenu, err := menuSvc.GetGuestMenu(ctx, rest1.ID, "", "")
 	if err != nil || len(guestMenu.Categories) != 1 || len(guestMenu.Categories[0].Items) != 0 {
 		t.Fatalf("expected unavailable item hidden from guest menu, got %+v err=%v", guestMenu, err)
+	}
+
+	// Phase 4: Re-enable item, open a new table session, test concurrent idempotency, snapshots, and isolation.
+	if _, err := menuSvc.SetItemAvailability(ctx, login1.Principal, item.ID, true, "it-o1"); err != nil {
+		t.Fatalf("re-enable item: %v", err)
+	}
+	itemDetail, err := menuSvc.GetGuestItemDetail(ctx, rest1.ID, item.ID)
+	if err != nil || len(itemDetail.CustomizationGroups) != 1 || len(itemDetail.CustomizationGroups[0].Options) != 1 {
+		t.Fatalf("unexpected item detail: %+v err=%v", itemDetail, err)
+	}
+	largeOptID := itemDetail.CustomizationGroups[0].Options[0].ID
+
+	actOrder, err := sessSvc.ActivateTable(ctx, login1.Principal, tRes.Table.ID, 300, "it-o2")
+	if err != nil {
+		t.Fatalf("reactivate table for order: %v", err)
+	}
+	joinedA, err := sessSvc.JoinTable(ctx, verA.Principal, tRes.QRToken, actOrder.ActivationKey, "it-o3")
+	if err != nil {
+		t.Fatalf("guest A join for order: %v", err)
+	}
+
+	orderRepo := order.NewPostgresRepository(db)
+	orderSvc := order.NewService(orderRepo, auditor, order.DefaultTaxBPS)
+	idemKey := "idem-order-key-0001"
+
+	// Two concurrent submissions with the same Idempotency-Key must create exactly 1 order.
+	var oWG sync.WaitGroup
+	results := make([]order.Order, 2)
+	orderErrs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		oWG.Add(1)
+		go func(idx int) {
+			defer oWG.Done()
+			ord, _, e := orderSvc.PlaceOrder(ctx, verA.Principal, order.PlaceOrderInput{
+				TableSessionID: joinedA.TableSessionID,
+				IdempotencyKey: idemKey,
+				Items: []order.PlaceOrderItemInput{
+					{MenuItemID: item.ID, Quantity: 2, SelectedOptionIDs: []string{largeOptID}, SpecialInstructions: "Less spicy"},
+				},
+				RequestID: "it-o-race",
+			})
+			results[idx] = ord
+			orderErrs[idx] = e
+		}(i)
+	}
+	oWG.Wait()
+	if orderErrs[0] != nil || orderErrs[1] != nil {
+		t.Fatalf("expected both idempotent calls to succeed, got %v / %v", orderErrs[0], orderErrs[1])
+	}
+	if results[0].ID != results[1].ID || results[0].OrderNumber != results[1].OrderNumber {
+		t.Fatalf("expected identical order on idempotent race, got %s vs %s", results[0].ID, results[1].ID)
+	}
+	// (18000 + 5000) * 2 = 46000 subtotal; 5% tax = 2300; total = 48300
+	if results[0].SubtotalMinor != 46000 || results[0].TaxMinor != 2300 || results[0].TotalMinor != 48300 {
+		t.Fatalf("unexpected server-calculated totals: %+v", results[0])
+	}
+
+	// Mutating menu item price/name must NOT alter the placed order snapshot.
+	newName := "Renamed Mega Burger"
+	newPrice := int64(99900)
+	if _, err := menuSvc.UpdateItem(ctx, login1.Principal, menu.UpdateItemInput{
+		ItemID: item.ID, Name: &newName, PriceMinor: &newPrice, RequestID: "it-o4",
+	}); err != nil {
+		t.Fatalf("update item after order: %v", err)
+	}
+	fetched, err := orderSvc.GetOrderForCustomer(ctx, verA.Principal, results[0].ID)
+	if err != nil {
+		t.Fatalf("fetch placed order: %v", err)
+	}
+	if fetched.Items[0].ItemNameSnapshot != "Classic Cheese Burger" || fetched.Items[0].BaseUnitPriceMinor != 18000 {
+		t.Fatalf("order snapshot mutated after menu edit: %+v", fetched.Items[0])
+	}
+
+	// Guest B cannot view Guest A's order.
+	if _, err := orderSvc.GetOrderForCustomer(ctx, verB.Principal, results[0].ID); err != order.ErrNotFound {
+		t.Fatalf("expected cross-customer order read ErrNotFound, got %v", err)
+	}
+
+	// Closing session blocks new orders.
+	if err := sessSvc.CloseSession(ctx, login1.Principal, joinedA.TableSessionID, "it-o5"); err != nil {
+		t.Fatalf("close session: %v", err)
+	}
+	if _, _, err := orderSvc.PlaceOrder(ctx, verA.Principal, order.PlaceOrderInput{
+		TableSessionID: joinedA.TableSessionID,
+		IdempotencyKey: "idem-order-key-0002",
+		Items:          []order.PlaceOrderItemInput{{MenuItemID: item.ID, Quantity: 1, SelectedOptionIDs: []string{largeOptID}}},
+		RequestID:      "it-o6",
+	}); err != order.ErrSessionInactive {
+		t.Fatalf("expected closed session ErrSessionInactive, got %v", err)
 	}
 }

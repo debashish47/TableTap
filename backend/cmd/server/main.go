@@ -14,6 +14,7 @@ import (
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/menu"
 	"github.com/tabletap/backend/internal/notification"
+	"github.com/tabletap/backend/internal/order"
 	"github.com/tabletap/backend/internal/platform/audit"
 	"github.com/tabletap/backend/internal/platform/config"
 	"github.com/tabletap/backend/internal/platform/database"
@@ -136,6 +137,10 @@ func main() {
 		return view.RestaurantID, nil
 	})
 
+	orderRepo := order.NewPostgresRepository(db)
+	orderSvc := order.NewService(orderRepo, auditor, order.DefaultTaxBPS)
+	orderHandler := order.NewHandler(orderSvc)
+
 	srv := server.New(cfg, log, server.Dependencies{
 		Pinger:          db,
 		StaffService:    staffSvc,
@@ -145,6 +150,7 @@ func main() {
 		TableHandler:    tableHandler,
 		SessionHandler:  sessionHandler,
 		MenuHandler:     menuHandler,
+		OrderHandler:    orderHandler,
 	})
 
 	errCh := make(chan error, 1)

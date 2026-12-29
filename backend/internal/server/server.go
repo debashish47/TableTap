@@ -6,6 +6,7 @@ import (
 
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/menu"
+	"github.com/tabletap/backend/internal/order"
 	"github.com/tabletap/backend/internal/platform/config"
 	"github.com/tabletap/backend/internal/platform/health"
 	"github.com/tabletap/backend/internal/platform/httpx"
@@ -23,6 +24,7 @@ type Dependencies struct {
 	TableHandler    *table.Handler
 	SessionHandler  *table.SessionHandler
 	MenuHandler     *menu.Handler
+	OrderHandler    *order.Handler
 }
 
 // New constructs the configured HTTP handler and server timeouts.
@@ -88,6 +90,12 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 		if deps.MenuHandler != nil {
 			mux.Handle("GET /api/v1/restaurants/{restaurant_id}/menu", chain(http.HandlerFunc(deps.MenuHandler.GetGuestMenu), requireCustomer))
 			mux.Handle("GET /api/v1/menu/items/{item_id}", chain(http.HandlerFunc(deps.MenuHandler.GetGuestItemDetail), requireCustomer))
+		}
+
+		if deps.OrderHandler != nil {
+			mux.Handle("POST /api/v1/orders", chain(http.HandlerFunc(deps.OrderHandler.PlaceOrder), requireCustomer, identity.RequireCSRF))
+			mux.Handle("GET /api/v1/orders/{order_id}", chain(http.HandlerFunc(deps.OrderHandler.GetOrder), requireCustomer))
+			mux.Handle("GET /api/v1/customers/me/orders", chain(http.HandlerFunc(deps.OrderHandler.ListMyOrders), requireCustomer))
 		}
 	}
 
