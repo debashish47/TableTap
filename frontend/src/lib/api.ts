@@ -591,3 +591,76 @@ export function fetchMenuItemDetail(itemId: string, signal?: AbortSignal): Promi
     csrfCookieName: CUSTOMER_CSRF_COOKIE,
   });
 }
+
+// --- Phase 4: Orders ---
+
+export interface OrderItemOption {
+  id: string;
+  option_id?: string;
+  group_name: string;
+  option_name: string;
+  price_delta_minor: number;
+}
+
+export interface OrderItem {
+  id: string;
+  menu_item_id?: string;
+  item_name: string;
+  quantity: number;
+  base_unit_price_minor: number;
+  customization_total_minor: number;
+  final_unit_price_minor: number;
+  line_total_minor: number;
+  special_instructions?: string;
+  options: OrderItemOption[];
+}
+
+export interface Order {
+  order_id: string;
+  restaurant_id: string;
+  table_session_id: string;
+  table_display_name?: string;
+  order_number: number;
+  status: string;
+  currency: string;
+  subtotal_minor: number;
+  tax_minor: number;
+  service_charge_minor: number;
+  discount_minor: number;
+  total_minor: number;
+  special_instructions?: string;
+  rejection_reason?: string;
+  items: OrderItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export function placeOrder(
+  input: {
+    table_session_id: string;
+    special_instructions?: string;
+    items: Array<{
+      menu_item_id: string;
+      quantity: number;
+      selected_option_ids: string[];
+      special_instructions?: string;
+    }>;
+  },
+  idempotencyKey: string,
+  csrfToken?: string,
+): Promise<Order> {
+  return apiRequest<Order>('/api/v1/orders', {
+    method: 'POST',
+    body: input,
+    headers: { 'Idempotency-Key': idempotencyKey },
+    csrfToken,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function fetchMyOrders(signal?: AbortSignal): Promise<Order[]> {
+  return apiRequest<Order[]>('/api/v1/customers/me/orders', {
+    signal,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}

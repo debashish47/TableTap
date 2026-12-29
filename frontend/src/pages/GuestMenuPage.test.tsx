@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CartProvider } from '../lib/cart';
 import { GuestMenuPage } from './GuestMenuPage';
 
 describe('GuestMenuPage', () => {
@@ -107,7 +109,13 @@ describe('GuestMenuPage', () => {
       throw new Error(`Unexpected URL: ${url}`);
     });
 
-    render(<GuestMenuPage />);
+    render(
+      <MemoryRouter>
+        <CartProvider>
+          <GuestMenuPage />
+        </CartProvider>
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(screen.getByText('Classic Burger')).toBeInTheDocument();
@@ -122,6 +130,12 @@ describe('GuestMenuPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /large/i }));
 
     expect(screen.getByText('₹230.00')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /done \(cart in phase 4\)/i })).not.toBeDisabled();
+    const addBtn = screen.getByRole('button', { name: /add to cart/i });
+    expect(addBtn).not.toBeDisabled();
+    fireEvent.click(addBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/view cart \(1 item\)/i)).toBeInTheDocument();
+    });
   });
 });

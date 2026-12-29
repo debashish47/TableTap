@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -12,9 +13,11 @@ import {
   type GuestSessionView,
   type MenuItem,
 } from '../lib/api';
+import { useCart } from '../lib/cart';
 import { formatMoneyMinor } from '../lib/money';
 
 export function GuestMenuPage() {
+  const { addItem, itemCount, estimatedSubtotalMinor, currency } = useCart();
   const [session, setSession] = useState<GuestSessionView | null>(null);
   const [menu, setMenu] = useState<GuestMenuView | null>(null);
   const [selectedCat, setSelectedCat] = useState<string>('');
@@ -23,6 +26,7 @@ export function GuestMenuPage() {
 
   const [detail, setDetail] = useState<MenuItem | null>(null);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
+  const [itemNote, setItemNote] = useState('');
   const [detailError, setDetailError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,12 +60,40 @@ export function GuestMenuPage() {
   async function openItem(itemId: string) {
     setDetailError(null);
     setSelectedOptions({});
+    setItemNote('');
     try {
       const full = await fetchMenuItemDetail(itemId);
       setDetail(full);
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : 'Unable to load item details.');
     }
+  }
+
+  function handleAddToCart() {
+    if (!detail || missingRequired) {
+      return;
+    }
+    const chosenOptions = (detail.customization_groups ?? []).flatMap((group) => {
+      const picked = new Set(selectedOptions[group.id] ?? []);
+      return group.options
+        .filter((opt) => picked.has(opt.id))
+        .map((opt) => ({
+          id: opt.id,
+          groupName: group.name,
+          name: opt.name,
+          priceDeltaMinor: opt.price_delta_minor,
+        }));
+    });
+    addItem({
+      menuItemId: detail.id,
+      name: detail.name,
+      currency: detail.currency,
+      basePriceMinor: detail.price_minor,
+      options: chosenOptions,
+      specialInstructions: itemNote.trim(),
+    });
+    setDetail(null);
+    setItemNote('');
   }
 
   function toggleOption(group: CustomizationGroup, optionId: string) {
@@ -128,12 +160,17 @@ export function GuestMenuPage() {
 
   return (
     <div className="space-y-4">
-      <Card className="flex items-center justify-between">
+      <Card className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold text-stone-900">{session.restaurant_name}</h1>
           <p className="text-xs font-medium text-amber-700">{session.table.display_name}</p>
         </div>
-        <StatusBadge label="Active" tone="success" />
+        <div className="flex items-center gap-2">
+          <Link to="/orders" className="text-xs font-semibold text-stone-600 hover:text-amber-700">
+            My Orders
+          </Link>
+          <StatusBadge label="Active" tone="success" />
+        </div>
       </Card>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
@@ -232,6 +269,21 @@ export function GuestMenuPage() {
             })}
           </div>
 
+          <div className="mt-4">
+            <label htmlFor="item-note" className="block text-xs font-medium text-stone-600">
+              Special instructions (optional)
+            </label>
+            <input
+              id="item-note"
+              type="text"
+              maxLength={300}
+              placeholder="e.g. Less spicy, no onions"
+              value={itemNote}
+              onChange={(e) => setItemNote(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
+            />
+          </div>
+
           <div className="mt-4 flex items-center justify-between border-t border-stone-200 pt-3">
             <div>
               <p className="text-xs text-stone-500">Estimated total</p>
@@ -239,8 +291,8 @@ export function GuestMenuPage() {
                 {formatMoneyMinor(estimateMinor, detail.currency)}
               </p>
             </div>
-            <Button disabled={missingRequired} onClick={() => setDetail(null)}>
-              {missingRequired ? 'Select required options' : 'Done (Cart in Phase 4)'}
+            <Button disabled={missingRequired} onClick={handleAddToCart}>
+              {missingRequired ? 'Select required options' : 'Add to cart'}
             </Button>
           </div>
         </Card>
@@ -280,6 +332,20 @@ export function GuestMenuPage() {
           )}
         </Card>
       ))}
+
+      {itemCount > 0 && (
+        <div className="sticky bottom-4">
+          <Link
+            to="/cart"
+            className="flex items-center justify-between rounded-2xl bg-amber-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg hover:bg-amber-700"
+          >
+            <span>
+              View Cart ({itemCount} {itemCount === 1 ? 'item' : 'items'})
+            </span>
+            <span>{formatMoneyMinor(estimatedSubtotalMinor, currency)} est.</span>
+          </Link>
+        </div>
+      )}
     </div>
   );
 }
