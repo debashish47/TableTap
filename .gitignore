@@ -1,7 +1,8 @@
-# Environment files (keep .env.example committed)
+# Environment files (keep safe examples committed)
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 # Go
 backend/bin/

@@ -1,0 +1,88 @@
+# Single-VPS deployment stack (Oracle Cloud Always Free + DuckDNS + Caddy).
+# Only Caddy binds ports 80/443 publicly. PostgreSQL, backend, and frontend stay on a private network.
+#
+# Usage:
+#   cp .env.prod.example .env.prod   # fill in DOMAIN and strong random secrets
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build postgres backend frontend caddy
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm backend -migrate-only
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_ADDR: :8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ALLOWED_ORIGINS: https://${DOMAIN:?DOMAIN is required}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      DB_AUTO_MIGRATE: "false"
+      OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?OTP_HMAC_SECRET is required}
+      OTP_PROVIDER: ${OTP_PROVIDER:-local}
+      OTP_TTL: ${OTP_TTL:-5m}
+      OTP_RESEND_COOLDOWN: ${OTP_RESEND_COOLDOWN:-30s}
+      OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
+      STAFF_SESSION_TTL: ${STAFF_SESSION_TTL:-12h}
+      CUSTOMER_SESSION_TTL: ${CUSTOMER_SESSION_TTL:-24h}
+      ACTIVATION_KEY_TTL: ${ACTIVATION_KEY_TTL:-5m}
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ./frontend
+      target: production
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - frontend
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
