@@ -403,3 +403,191 @@ export function guestActivateTable(
     csrfCookieName: CUSTOMER_CSRF_COOKIE,
   });
 }
+
+// --- Phase 3: Menu & customization ---
+
+export interface MenuCategory {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  display_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomizationOption {
+  id: string;
+  group_id: string;
+  name: string;
+  price_delta_minor: number;
+  is_available: boolean;
+  display_order: number;
+}
+
+export interface CustomizationGroup {
+  id: string;
+  menu_item_id: string;
+  name: string;
+  selection_type: 'SINGLE' | 'MULTIPLE';
+  min_select: number;
+  max_select: number;
+  required: boolean;
+  display_order: number;
+  options: CustomizationOption[];
+}
+
+export interface MenuItem {
+  id: string;
+  restaurant_id: string;
+  category_id: string;
+  name: string;
+  description: string;
+  price_minor: number;
+  currency: string;
+  image_url?: string;
+  is_available: boolean;
+  display_order: number;
+  customization_groups?: CustomizationGroup[];
+}
+
+export interface GuestMenuCategory {
+  id: string;
+  name: string;
+  display_order: number;
+  items: MenuItem[];
+}
+
+export interface GuestMenuView {
+  restaurant_id: string;
+  categories: GuestMenuCategory[];
+}
+
+export function adminListCategories(signal?: AbortSignal): Promise<MenuCategory[]> {
+  return apiRequest<MenuCategory[]>('/api/v1/admin/menu/categories', { signal });
+}
+
+export function adminCreateCategory(
+  input: { name: string; display_order: number },
+  csrfToken?: string,
+): Promise<MenuCategory> {
+  return apiRequest<MenuCategory>('/api/v1/admin/menu/categories', {
+    method: 'POST',
+    body: input,
+    csrfToken,
+  });
+}
+
+export function adminUpdateCategory(
+  id: string,
+  input: { name?: string; display_order?: number; is_active?: boolean },
+  csrfToken?: string,
+): Promise<MenuCategory> {
+  return apiRequest<MenuCategory>(`/api/v1/admin/menu/categories/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input,
+    csrfToken,
+  });
+}
+
+export function adminListMenuItems(signal?: AbortSignal): Promise<MenuItem[]> {
+  return apiRequest<MenuItem[]>('/api/v1/admin/menu/items', { signal });
+}
+
+export function adminCreateMenuItem(
+  input: {
+    category_id: string;
+    name: string;
+    description: string;
+    price_minor: number;
+    image_url?: string;
+    display_order: number;
+  },
+  csrfToken?: string,
+): Promise<MenuItem> {
+  return apiRequest<MenuItem>('/api/v1/admin/menu/items', {
+    method: 'POST',
+    body: input,
+    csrfToken,
+  });
+}
+
+export function adminToggleItemAvailability(
+  id: string,
+  is_available: boolean,
+  csrfToken?: string,
+): Promise<MenuItem> {
+  return apiRequest<MenuItem>(`/api/v1/admin/menu/items/${encodeURIComponent(id)}/availability`, {
+    method: 'PATCH',
+    body: { is_available },
+    csrfToken,
+  });
+}
+
+export function adminCreateCustomizationGroup(
+  itemId: string,
+  input: {
+    name: string;
+    selection_type: 'SINGLE' | 'MULTIPLE';
+    min_select: number;
+    max_select: number;
+    required: boolean;
+    display_order: number;
+  },
+  csrfToken?: string,
+): Promise<CustomizationGroup> {
+  return apiRequest<CustomizationGroup>(
+    `/api/v1/admin/menu/items/${encodeURIComponent(itemId)}/customization-groups`,
+    {
+      method: 'POST',
+      body: input,
+      csrfToken,
+    },
+  );
+}
+
+export function adminCreateCustomizationOption(
+  groupId: string,
+  input: {
+    name: string;
+    price_delta_minor: number;
+    is_available: boolean;
+    display_order: number;
+  },
+  csrfToken?: string,
+): Promise<CustomizationOption> {
+  return apiRequest<CustomizationOption>(
+    `/api/v1/admin/customization-groups/${encodeURIComponent(groupId)}/options`,
+    {
+      method: 'POST',
+      body: input,
+      csrfToken,
+    },
+  );
+}
+
+export function fetchGuestMenu(
+  restaurantId: string,
+  params?: { search?: string; categoryId?: string },
+  signal?: AbortSignal,
+): Promise<GuestMenuView> {
+  const qs = new URLSearchParams();
+  if (params?.search) {
+    qs.set('search', params.search);
+  }
+  if (params?.categoryId) {
+    qs.set('category_id', params.categoryId);
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<GuestMenuView>(
+    `/api/v1/restaurants/${encodeURIComponent(restaurantId)}/menu${suffix}`,
+    { signal, csrfCookieName: CUSTOMER_CSRF_COOKIE },
+  );
+}
+
+export function fetchMenuItemDetail(itemId: string, signal?: AbortSignal): Promise<MenuItem> {
+  return apiRequest<MenuItem>(`/api/v1/menu/items/${encodeURIComponent(itemId)}`, {
+    signal,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}

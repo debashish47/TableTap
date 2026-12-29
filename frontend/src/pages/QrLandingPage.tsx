@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -383,12 +383,18 @@ export function QrLandingPage() {
           <h2 className="mt-3 text-xl font-bold text-stone-900">
             You&apos;re checked in at {session.table.display_name}
           </h2>
-          <p className="mt-2 text-sm text-stone-600">
-            Menu browsing and item customization will connect here in Phase 3.
-          </p>
-          <Button variant="secondary" className="mt-4" onClick={() => void handleSignOut()}>
-            Sign out
-          </Button>
+          <p className="mt-2 text-sm text-stone-600">Browse the menu and customize your dishes.</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Link
+              to="/menu"
+              className="inline-flex items-center justify-center rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-700"
+            >
+              Browse Menu
+            </Link>
+            <Button variant="secondary" onClick={() => void handleSignOut()}>
+              Sign out
+            </Button>
+          </div>
         </Card>
       )}
     </div>

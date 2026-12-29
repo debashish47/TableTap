@@ -2,7 +2,9 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { RequireStaff, StaffNav } from './components/layout/StaffLayout';
 import { AuthProvider } from './lib/auth';
+import { AdminMenuPage } from './pages/AdminMenuPage';
 import { AdminStaffPage } from './pages/AdminStaffPage';
+import { GuestMenuPage } from './pages/GuestMenuPage';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { QrLandingPage } from './pages/QrLandingPage';
@@ -17,6 +19,7 @@ export function App() {
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/q/:qrToken" element={<QrLandingPage />} />
+            <Route path="/menu" element={<GuestMenuPage />} />
             <Route path="/staff/login" element={<StaffLoginPage />} />
             <Route
               path="/staff/tables"
@@ -34,6 +37,16 @@ export function App() {
                 <RequireStaff roles={['ADMIN']}>
                   <StaffNav>
                     <TablesPage />
+                  </StaffNav>
+                </RequireStaff>
+              }
+            />
+            <Route
+              path="/admin/menu"
+              element={
+                <RequireStaff roles={['ADMIN']}>
+                  <StaffNav>
+                    <AdminMenuPage />
                   </StaffNav>
                 </RequireStaff>
               }
