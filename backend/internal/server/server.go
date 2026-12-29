@@ -60,6 +60,14 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 			mux.Handle("POST /api/v1/staff/table-sessions/{session_id}/close", chain(http.HandlerFunc(deps.SessionHandler.StaffCloseSession), requireAuth, staff.RequireCSRF, requireFloorStaff))
 		}
 
+		if deps.OrderHandler != nil {
+			requireAnyStaff := staff.RequireRoles(staff.RoleAdmin, staff.RoleWaiter, staff.RoleKitchen)
+			requireFloorStaff := staff.RequireRoles(staff.RoleWaiter, staff.RoleAdmin)
+			mux.Handle("GET /api/v1/staff/orders", chain(http.HandlerFunc(deps.OrderHandler.ListStaffOrders), requireAuth, requireAnyStaff))
+			mux.Handle("PATCH /api/v1/staff/orders/{id}/status", chain(http.HandlerFunc(deps.OrderHandler.UpdateOrderStatus), requireAuth, staff.RequireCSRF, requireAnyStaff))
+			mux.Handle("PATCH /api/v1/staff/orders/{id}/served", chain(http.HandlerFunc(deps.OrderHandler.MarkServed), requireAuth, staff.RequireCSRF, requireFloorStaff))
+		}
+
 		if deps.MenuHandler != nil {
 			mux.Handle("GET /api/v1/admin/menu/categories", chain(http.HandlerFunc(deps.MenuHandler.ListAdminCategories), requireAuth, requireAdmin))
 			mux.Handle("POST /api/v1/admin/menu/categories", chain(http.HandlerFunc(deps.MenuHandler.CreateCategory), requireAuth, staff.RequireCSRF, requireAdmin))

@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/tabletap/backend/internal/menu"
+	"github.com/tabletap/backend/internal/staff"
 )
 
 // Repository abstracts transactional order persistence.
@@ -14,6 +16,8 @@ type Repository interface {
 	PlaceOrderTx(ctx context.Context, customerID string, in PlaceOrderInput, taxBPS int64) (Order, bool, error)
 	GetByIDForCustomer(ctx context.Context, customerID, orderID string) (Order, error)
 	ListByCustomer(ctx context.Context, customerID string, limit int) ([]Order, error)
+	ListForStaff(ctx context.Context, restaurantID, statusFilter, tableSessionID string, limit int) ([]Order, error)
+	TransitionStatusTx(ctx context.Context, p staff.Principal, orderID, toStatus, reason string) (Order, string, error)
 }
 
 // PostgresRepository persists orders, snapshots, and status history in PostgreSQL.
@@ -308,6 +312,135 @@ func (r *PostgresRepository) ListByCustomer(ctx context.Context, customerID stri
 		orders[i].Items = items
 	}
 	return orders, nil
+}
+
+// ListForStaff returns tenant-scoped orders without customer DOB or raw phone numbers.
+func (r *PostgresRepository) ListForStaff(ctx context.Context, restaurantID, statusFilter, tableSessionID string, limit int) ([]Order, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+
+	args := []any{restaurantID}
+	query := `
+		SELECT o.id, o.restaurant_id, o.table_session_id, COALESCE(t.display_name, 'Table ' || t.table_number),
+		       o.order_number, o.status, o.currency,
+		       o.subtotal_minor, o.tax_minor, o.service_charge_minor, o.discount_minor, o.total_minor,
+		       COALESCE(o.special_instructions, ''), COALESCE(o.rejection_reason, ''), o.created_at, o.updated_at
+		FROM orders o
+		JOIN table_sessions ts ON ts.id = o.table_session_id
+		JOIN dining_tables t ON t.id = ts.table_id
+		WHERE o.restaurant_id = $1
+	`
+	if statusFilter != "" {
+		args = append(args, statusFilter)
+		query += fmt.Sprintf(" AND o.status = $%d", len(args))
+	}
+	if tableSessionID != "" {
+		args = append(args, tableSessionID)
+		query += fmt.Sprintf(" AND o.table_session_id = $%d", len(args))
+	}
+	args = append(args, limit)
+	query += fmt.Sprintf(" ORDER BY o.created_at ASC LIMIT $%d", len(args))
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list staff orders: %w", err)
+	}
+	defer rows.Close()
+
+	orders := make([]Order, 0)
+	for rows.Next() {
+		var ord Order
+		if err := rows.Scan(
+			&ord.ID, &ord.RestaurantID, &ord.TableSessionID, &ord.TableDisplayName,
+			&ord.OrderNumber, &ord.Status, &ord.Currency,
+			&ord.SubtotalMinor, &ord.TaxMinor, &ord.ServiceChargeMinor, &ord.DiscountMinor, &ord.TotalMinor,
+			&ord.SpecialInstructions, &ord.RejectionReason, &ord.CreatedAt, &ord.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan staff order: %w", err)
+		}
+		orders = append(orders, ord)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range orders {
+		items, err := r.loadOrderItems(ctx, orders[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		orders[i].Items = items
+	}
+	return orders, nil
+}
+
+// TransitionStatusTx locks the order row, validates the transition and role, persists the update,
+// and appends an order_status_history entry atomically.
+func (r *PostgresRepository) TransitionStatusTx(ctx context.Context, p staff.Principal, orderID, toStatus, reason string) (Order, string, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Order{}, "", fmt.Errorf("begin status transition tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var currentStatus string
+	err = tx.QueryRowContext(ctx, `
+		SELECT status FROM orders
+		WHERE id = $1 AND restaurant_id = $2
+		FOR UPDATE
+	`, orderID, p.RestaurantID).Scan(&currentStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Order{}, "", ErrNotFound
+	}
+	if err != nil {
+		return Order{}, "", fmt.Errorf("lock order: %w", err)
+	}
+
+	if err := ValidateTransition(p.Role, currentStatus, toStatus, reason); err != nil {
+		return Order{}, "", err
+	}
+
+	trimmedReason := strings.TrimSpace(reason)
+	var rejectionPtr *string
+	if toStatus == StatusRejected && trimmedReason != "" {
+		rejectionPtr = &trimmedReason
+	}
+	var ord Order
+	err = tx.QueryRowContext(ctx, `
+		UPDATE orders
+		SET status = $3,
+		    rejection_reason = COALESCE($4, rejection_reason),
+		    updated_at = NOW()
+		WHERE id = $1 AND restaurant_id = $2
+		RETURNING id, restaurant_id, table_session_id, order_number, status, currency,
+		          subtotal_minor, tax_minor, service_charge_minor, discount_minor, total_minor,
+		          COALESCE(special_instructions, ''), COALESCE(rejection_reason, ''), created_at, updated_at
+	`, orderID, p.RestaurantID, toStatus, rejectionPtr).Scan(
+		&ord.ID, &ord.RestaurantID, &ord.TableSessionID, &ord.OrderNumber, &ord.Status, &ord.Currency,
+		&ord.SubtotalMinor, &ord.TaxMinor, &ord.ServiceChargeMinor, &ord.DiscountMinor, &ord.TotalMinor,
+		&ord.SpecialInstructions, &ord.RejectionReason, &ord.CreatedAt, &ord.UpdatedAt,
+	)
+	if err != nil {
+		return Order{}, "", fmt.Errorf("update order status: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO order_status_history (order_id, from_status, to_status, changed_by_staff_id, reason)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''))
+	`, ord.ID, currentStatus, toStatus, p.StaffUserID, trimmedReason); err != nil {
+		return Order{}, "", fmt.Errorf("insert order status history: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Order{}, "", fmt.Errorf("commit status transition tx: %w", err)
+	}
+
+	items, err := r.loadOrderItems(ctx, ord.ID)
+	if err != nil {
+		return Order{}, "", err
+	}
+	ord.Items = items
+	return ord, currentStatus, nil
 }
 
 func (r *PostgresRepository) getByIdempotencyKey(ctx context.Context, customerID, key string) (Order, error) {

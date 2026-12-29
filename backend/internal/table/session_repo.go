@@ -283,20 +283,40 @@ func (r *PostgresSessionRepository) CloseSession(ctx context.Context, restaurant
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, `
+	// Lock the active session before checking outstanding orders.
+	var currentStatus string
+	err = tx.QueryRowContext(ctx, `
+		SELECT status FROM table_sessions
+		WHERE id = $1 AND restaurant_id = $2
+		FOR UPDATE
+	`, sessionID, restaurantID).Scan(&currentStatus)
+	if errors.Is(err, sql.ErrNoRows) || currentStatus != SessionStatusActive {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock table session: %w", err)
+	}
+
+	// Refuse closing while non-terminal orders remain active.
+	var outstanding int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM orders
+		WHERE table_session_id = $1
+		  AND restaurant_id = $2
+		  AND status IN ('PLACED', 'ACCEPTED', 'PREPARING', 'READY')
+	`, sessionID, restaurantID).Scan(&outstanding); err != nil {
+		return fmt.Errorf("count outstanding orders: %w", err)
+	}
+	if outstanding > 0 {
+		return ErrOutstandingOrders
+	}
+
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE table_sessions
 		SET status = 'CLOSED', closed_at = $3, closed_by_staff_id = $4
 		WHERE id = $1 AND restaurant_id = $2 AND status = 'ACTIVE'
-	`, sessionID, restaurantID, now, staffID)
-	if err != nil {
+	`, sessionID, restaurantID, now, staffID); err != nil {
 		return fmt.Errorf("close table session: %w", err)
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return ErrNotFound
 	}
 
 	if _, err := tx.ExecContext(ctx, `

@@ -15,6 +15,7 @@ var (
 	ErrSessionClosed        = errors.New("table session is closed")
 	ErrInvalidActivationKey = errors.New("invalid or expired activation key")
 	ErrNoActiveSession      = errors.New("no active table session")
+	ErrOutstandingOrders    = errors.New("table has outstanding orders")
 )
 
 // StaffActivateResult returns the newly minted one-time activation key to authorized staff only.

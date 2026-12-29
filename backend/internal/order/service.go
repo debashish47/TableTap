@@ -8,6 +8,7 @@ import (
 
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/platform/audit"
+	"github.com/tabletap/backend/internal/staff"
 )
 
 // Service enforces validation, idempotency, ownership, and server-side pricing for orders.
@@ -108,6 +109,61 @@ func (s *Service) GetOrderForCustomer(ctx context.Context, cust identity.Princip
 
 func (s *Service) ListCustomerOrders(ctx context.Context, cust identity.Principal, limit int) ([]Order, error) {
 	return s.repo.ListByCustomer(ctx, cust.CustomerID, limit)
+}
+
+func (s *Service) ListStaffOrders(ctx context.Context, p staff.Principal, statusFilter, tableSessionID string, limit int) ([]Order, error) {
+	if !p.Role.IsValid() {
+		return nil, ErrForbidden
+	}
+	status := strings.ToUpper(strings.TrimSpace(statusFilter))
+	if status != "" {
+		switch status {
+		case StatusPlaced, StatusAccepted, StatusPreparing, StatusReady, StatusServed, StatusRejected, StatusCancelled:
+		default:
+			return nil, fmt.Errorf("%w: unknown status filter", ErrValidation)
+		}
+	}
+	sessionID := strings.TrimSpace(tableSessionID)
+	if sessionID != "" && !isSafeUUID(sessionID) {
+		return nil, fmt.Errorf("%w: invalid table_session_id", ErrValidation)
+	}
+	return s.repo.ListForStaff(ctx, p.RestaurantID, status, sessionID, limit)
+}
+
+func (s *Service) TransitionOrderStatus(ctx context.Context, p staff.Principal, orderID, toStatus, reason, requestID string) (Order, error) {
+	if !isSafeUUID(orderID) {
+		return Order{}, ErrNotFound
+	}
+	target := strings.ToUpper(strings.TrimSpace(toStatus))
+	trimmedReason, err := sanitizeNote(reason, MaxNoteLength)
+	if err != nil {
+		return Order{}, fmt.Errorf("%w: %s", ErrValidation, err.Error())
+	}
+
+	ord, fromStatus, err := s.repo.TransitionStatusTx(ctx, p, orderID, target, trimmedReason)
+	if err != nil {
+		return Order{}, err
+	}
+
+	if s.audit != nil {
+		targetType := "order"
+		s.audit.Record(ctx, audit.Event{
+			RestaurantID: &p.RestaurantID,
+			ActorType:    audit.ActorStaff,
+			ActorID:      &p.StaffUserID,
+			Action:       "order.status_changed",
+			TargetType:   &targetType,
+			TargetID:     &ord.ID,
+			RequestID:    requestID,
+			Outcome:      audit.OutcomeSuccess,
+			Metadata: map[string]any{
+				"from_status":  fromStatus,
+				"to_status":    target,
+				"order_number": ord.OrderNumber,
+			},
+		})
+	}
+	return ord, nil
 }
 
 func sanitizeNote(raw string, maxLen int) (string, error) {

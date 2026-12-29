@@ -79,6 +79,10 @@ func (h *SessionHandler) StaffCloseSession(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := h.svc.CloseSession(r.Context(), p, sessionID, httpx.RequestIDFromContext(r.Context())); err != nil {
+		if errors.Is(err, ErrOutstandingOrders) {
+			httpx.WriteError(w, http.StatusConflict, "OUTSTANDING_ORDERS", "Complete or reject active orders before closing this table.", nil)
+			return
+		}
 		writeServiceError(w, err)
 		return
 	}

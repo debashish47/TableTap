@@ -359,9 +359,36 @@ func TestPostgresEndToEndPhases1And2(t *testing.T) {
 		t.Fatalf("expected cross-customer order read ErrNotFound, got %v", err)
 	}
 
-	// Closing session blocks new orders.
+	// Phase 5: Table closure must be blocked while order is PLACED/outstanding.
+	if err := sessSvc.CloseSession(ctx, login1.Principal, joinedA.TableSessionID, "it-p5-block"); err != table.ErrOutstandingOrders {
+		t.Fatalf("expected ErrOutstandingOrders while order is PLACED, got %v", err)
+	}
+
+	// Cross-tenant staff cannot list or transition rest1's order.
+	otherOrders, err := orderSvc.ListStaffOrders(ctx, login2.Principal, "", "", 20)
+	if err != nil || len(otherOrders) != 0 {
+		t.Fatalf("expected 0 orders for rest2, got %d err=%v", len(otherOrders), err)
+	}
+	if _, err := orderSvc.TransitionOrderStatus(ctx, login2.Principal, results[0].ID, order.StatusAccepted, "", "it-p5-idor"); err != order.ErrNotFound {
+		t.Fatalf("expected cross-tenant transition ErrNotFound, got %v", err)
+	}
+
+	// Invalid status jump rejected.
+	if _, err := orderSvc.TransitionOrderStatus(ctx, login1.Principal, results[0].ID, order.StatusReady, "", "it-p5-jump"); err != order.ErrInvalidStatus {
+		t.Fatalf("expected PLACED->READY ErrInvalidStatus, got %v", err)
+	}
+
+	// Walk full lifecycle: PLACED -> ACCEPTED -> PREPARING -> READY -> SERVED.
+	for _, next := range []string{order.StatusAccepted, order.StatusPreparing, order.StatusReady, order.StatusServed} {
+		updated, err := orderSvc.TransitionOrderStatus(ctx, login1.Principal, results[0].ID, next, "", "it-p5-"+next)
+		if err != nil || updated.Status != next {
+			t.Fatalf("transition to %s failed: got %+v err=%v", next, updated, err)
+		}
+	}
+
+	// Now closing session succeeds and blocks new orders.
 	if err := sessSvc.CloseSession(ctx, login1.Principal, joinedA.TableSessionID, "it-o5"); err != nil {
-		t.Fatalf("close session: %v", err)
+		t.Fatalf("close session after served: %v", err)
 	}
 	if _, _, err := orderSvc.PlaceOrder(ctx, verA.Principal, order.PlaceOrderInput{
 		TableSessionID: joinedA.TableSessionID,

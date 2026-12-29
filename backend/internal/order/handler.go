@@ -8,6 +8,7 @@ import (
 
 	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/platform/httpx"
+	"github.com/tabletap/backend/internal/staff"
 )
 
 // Handler exposes guest order creation, retrieval, and history endpoints.
@@ -88,6 +89,68 @@ func (h *Handler) ListMyOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, orders, nil)
+}
+
+// ListStaffOrders handles GET /api/v1/staff/orders scoped to the authenticated staff restaurant.
+func (h *Handler) ListStaffOrders(w http.ResponseWriter, r *http.Request) {
+	p, ok := staff.PrincipalFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication is required.", nil)
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	orders, err := h.svc.ListStaffOrders(
+		r.Context(),
+		p,
+		r.URL.Query().Get("status"),
+		r.URL.Query().Get("table_session_id"),
+		limit,
+	)
+	if err != nil {
+		writeOrderError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, orders, nil)
+}
+
+type updateOrderStatusRequest struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+// UpdateOrderStatus handles PATCH /api/v1/staff/orders/{id}/status.
+func (h *Handler) UpdateOrderStatus(w http.ResponseWriter, r *http.Request) {
+	p, ok := staff.PrincipalFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication is required.", nil)
+		return
+	}
+	var req updateOrderStatusRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "The request body is invalid.", nil)
+		return
+	}
+	ord, err := h.svc.TransitionOrderStatus(r.Context(), p, r.PathValue("id"), req.Status, req.Reason, httpx.RequestIDFromContext(r.Context()))
+	if err != nil {
+		writeOrderError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, ord, nil)
+}
+
+// MarkServed handles PATCH /api/v1/staff/orders/{id}/served.
+func (h *Handler) MarkServed(w http.ResponseWriter, r *http.Request) {
+	p, ok := staff.PrincipalFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication is required.", nil)
+		return
+	}
+	ord, err := h.svc.TransitionOrderStatus(r.Context(), p, r.PathValue("id"), StatusServed, "", httpx.RequestIDFromContext(r.Context()))
+	if err != nil {
+		writeOrderError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, ord, nil)
 }
 
 func writeOrderError(w http.ResponseWriter, err error) {
