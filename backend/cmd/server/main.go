@@ -19,6 +19,7 @@ import (
 	"github.com/tabletap/backend/internal/restaurant"
 	"github.com/tabletap/backend/internal/server"
 	"github.com/tabletap/backend/internal/staff"
+	"github.com/tabletap/backend/internal/table"
 	"github.com/tabletap/backend/migrations"
 )
 
@@ -82,10 +83,15 @@ func main() {
 		LoginRateLimitPerMin: cfg.LoginRateLimitPerMin,
 	})
 
+	tableRepo := table.NewPostgresRepository(db)
+	tableSvc := table.NewService(tableRepo, auditor)
+	tableHandler := table.NewHandler(tableSvc)
+
 	srv := server.New(cfg, log, server.Dependencies{
 		Pinger:       db,
 		StaffService: staffSvc,
 		StaffHandler: staffHandler,
+		TableHandler: tableHandler,
 	})
 
 	errCh := make(chan error, 1)
