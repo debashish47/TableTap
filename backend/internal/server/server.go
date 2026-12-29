@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/tabletap/backend/internal/identity"
+	"github.com/tabletap/backend/internal/menu"
 	"github.com/tabletap/backend/internal/platform/config"
 	"github.com/tabletap/backend/internal/platform/health"
 	"github.com/tabletap/backend/internal/platform/httpx"
@@ -21,6 +22,7 @@ type Dependencies struct {
 	IdentityHandler *identity.Handler
 	TableHandler    *table.Handler
 	SessionHandler  *table.SessionHandler
+	MenuHandler     *menu.Handler
 }
 
 // New constructs the configured HTTP handler and server timeouts.
@@ -55,6 +57,18 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 			mux.Handle("POST /api/v1/staff/tables/{id}/activate", chain(http.HandlerFunc(deps.SessionHandler.StaffActivate), requireAuth, staff.RequireCSRF, requireFloorStaff))
 			mux.Handle("POST /api/v1/staff/table-sessions/{session_id}/close", chain(http.HandlerFunc(deps.SessionHandler.StaffCloseSession), requireAuth, staff.RequireCSRF, requireFloorStaff))
 		}
+
+		if deps.MenuHandler != nil {
+			mux.Handle("GET /api/v1/admin/menu/categories", chain(http.HandlerFunc(deps.MenuHandler.ListAdminCategories), requireAuth, requireAdmin))
+			mux.Handle("POST /api/v1/admin/menu/categories", chain(http.HandlerFunc(deps.MenuHandler.CreateCategory), requireAuth, staff.RequireCSRF, requireAdmin))
+			mux.Handle("PATCH /api/v1/admin/menu/categories/{id}", chain(http.HandlerFunc(deps.MenuHandler.UpdateCategory), requireAuth, staff.RequireCSRF, requireAdmin))
+			mux.Handle("GET /api/v1/admin/menu/items", chain(http.HandlerFunc(deps.MenuHandler.ListAdminItems), requireAuth, requireAdmin))
+			mux.Handle("POST /api/v1/admin/menu/items", chain(http.HandlerFunc(deps.MenuHandler.CreateItem), requireAuth, staff.RequireCSRF, requireAdmin))
+			mux.Handle("PATCH /api/v1/admin/menu/items/{id}", chain(http.HandlerFunc(deps.MenuHandler.UpdateItem), requireAuth, staff.RequireCSRF, requireAdmin))
+			mux.Handle("PATCH /api/v1/admin/menu/items/{id}/availability", chain(http.HandlerFunc(deps.MenuHandler.SetItemAvailability), requireAuth, staff.RequireCSRF, requireAdmin))
+			mux.Handle("POST /api/v1/admin/menu/items/{id}/customization-groups", chain(http.HandlerFunc(deps.MenuHandler.CreateCustomizationGroup), requireAuth, staff.RequireCSRF, requireAdmin))
+			mux.Handle("POST /api/v1/admin/customization-groups/{id}/options", chain(http.HandlerFunc(deps.MenuHandler.CreateCustomizationOption), requireAuth, staff.RequireCSRF, requireAdmin))
+		}
 	}
 
 	if deps.IdentityService != nil && deps.IdentityHandler != nil {
@@ -69,6 +83,11 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 		if deps.SessionHandler != nil {
 			mux.Handle("POST /api/v1/table-sessions/activate", chain(http.HandlerFunc(deps.SessionHandler.GuestActivate), requireCustomer, identity.RequireCSRF))
 			mux.Handle("GET /api/v1/table-sessions/current", chain(http.HandlerFunc(deps.SessionHandler.GuestCurrent), requireCustomer))
+		}
+
+		if deps.MenuHandler != nil {
+			mux.Handle("GET /api/v1/restaurants/{restaurant_id}/menu", chain(http.HandlerFunc(deps.MenuHandler.GetGuestMenu), requireCustomer))
+			mux.Handle("GET /api/v1/menu/items/{item_id}", chain(http.HandlerFunc(deps.MenuHandler.GetGuestItemDetail), requireCustomer))
 		}
 	}
 

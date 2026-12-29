@@ -11,6 +11,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/tabletap/backend/internal/identity"
+	"github.com/tabletap/backend/internal/menu"
 	"github.com/tabletap/backend/internal/notification"
 	"github.com/tabletap/backend/internal/platform/audit"
 	"github.com/tabletap/backend/internal/platform/migrate"
@@ -68,8 +69,8 @@ func TestPostgresEndToEndPhases1And2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migrate.Up failed: %v", err)
 	}
-	if applied != 3 {
-		t.Fatalf("expected 3 migrations applied, got %d", applied)
+	if applied != 4 {
+		t.Fatalf("expected 4 migrations applied, got %d", applied)
 	}
 	appliedAgain, err := migrate.Up(ctx, db, migrations.FS)
 	if err != nil || appliedAgain != 0 {
@@ -215,5 +216,69 @@ func TestPostgresEndToEndPhases1And2(t *testing.T) {
 	}
 	if _, err := sessSvc.GetCurrentSession(ctx, verB.Principal); err != table.ErrNoActiveSession {
 		t.Fatalf("expected no active session for guest B after close, got %v", err)
+	}
+
+	// Phase 3: Menu management, customization rules, and cross-tenant isolation.
+	menuRepo := menu.NewPostgresRepository(db)
+	menuSvc := menu.NewService(menuRepo, auditor)
+
+	login2, err := staffSvc.Login(ctx, staff.LoginInput{
+		RestaurantSlug: "coastal-kitchen",
+		PhoneNumber:    "+919900000001",
+		Password:       "AdminSecretPass1!",
+	})
+	if err != nil {
+		t.Fatalf("admin2 login: %v", err)
+	}
+
+	cat, err := menuSvc.CreateCategory(ctx, login1.Principal, "Burgers", 1, "it-m1")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	if _, err := menuSvc.CreateCategory(ctx, login1.Principal, "Burgers", 2, "it-m2"); err != menu.ErrConflict {
+		t.Fatalf("expected duplicate category conflict, got %v", err)
+	}
+
+	item, err := menuSvc.CreateItem(ctx, login1.Principal, menu.CreateItemInput{
+		CategoryID:   cat.ID,
+		Name:         "Classic Cheese Burger",
+		Description:  "Grilled patty with cheese",
+		PriceMinor:   18000,
+		DisplayOrder: 1,
+		RequestID:    "it-m3",
+	})
+	if err != nil {
+		t.Fatalf("create item: %v", err)
+	}
+
+	// Cross-tenant admin cannot create an item in rest1's category or view rest1's item.
+	if _, err := menuSvc.CreateItem(ctx, login2.Principal, menu.CreateItemInput{
+		CategoryID: cat.ID, Name: "Evil", PriceMinor: 100, RequestID: "it-m4",
+	}); err != menu.ErrNotFound {
+		t.Fatalf("expected cross-tenant category rejection, got %v", err)
+	}
+	if _, err := menuSvc.GetGuestItemDetail(ctx, rest2.ID, item.ID); err != menu.ErrNotFound {
+		t.Fatalf("expected cross-tenant item detail ErrNotFound, got %v", err)
+	}
+
+	group, err := menuSvc.CreateCustomizationGroup(ctx, login1.Principal, menu.CreateGroupInput{
+		ItemID: item.ID, Name: "Size", SelectionType: menu.SelectionSingle, MinSelect: 1, MaxSelect: 1, IsRequired: true, RequestID: "it-m5",
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if _, err := menuSvc.CreateCustomizationOption(ctx, login1.Principal, menu.CreateOptionInput{
+		GroupID: group.ID, Name: "Large", PriceDeltaMinor: 5000, IsAvailable: true, RequestID: "it-m6",
+	}); err != nil {
+		t.Fatalf("create option: %v", err)
+	}
+
+	// Unavailable item disappears from guest menu.
+	if _, err := menuSvc.SetItemAvailability(ctx, login1.Principal, item.ID, false, "it-m7"); err != nil {
+		t.Fatalf("toggle availability: %v", err)
+	}
+	guestMenu, err := menuSvc.GetGuestMenu(ctx, rest1.ID, "", "")
+	if err != nil || len(guestMenu.Categories) != 1 || len(guestMenu.Categories[0].Items) != 0 {
+		t.Fatalf("expected unavailable item hidden from guest menu, got %+v err=%v", guestMenu, err)
 	}
 }

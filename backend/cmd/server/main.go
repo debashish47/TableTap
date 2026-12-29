@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/tabletap/backend/internal/identity"
+	"github.com/tabletap/backend/internal/menu"
 	"github.com/tabletap/backend/internal/notification"
 	"github.com/tabletap/backend/internal/platform/audit"
 	"github.com/tabletap/backend/internal/platform/config"
@@ -125,6 +126,16 @@ func main() {
 	})
 	sessionHandler := table.NewSessionHandler(sessionSvc)
 
+	menuRepo := menu.NewPostgresRepository(db)
+	menuSvc := menu.NewService(menuRepo, auditor)
+	menuHandler := menu.NewHandler(menuSvc, func(ctx context.Context, customerID string) (string, error) {
+		view, err := sessionRepo.GetCurrentGuestSession(ctx, customerID)
+		if err != nil {
+			return "", err
+		}
+		return view.RestaurantID, nil
+	})
+
 	srv := server.New(cfg, log, server.Dependencies{
 		Pinger:          db,
 		StaffService:    staffSvc,
@@ -133,6 +144,7 @@ func main() {
 		IdentityHandler: identityHandler,
 		TableHandler:    tableHandler,
 		SessionHandler:  sessionHandler,
+		MenuHandler:     menuHandler,
 	})
 
 	errCh := make(chan error, 1)
