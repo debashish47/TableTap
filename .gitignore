@@ -1,0 +1,45 @@
+# Environment files (keep .env.example committed)
+.env
+.env.*
+!.env.example
+
+# Go
+backend/bin/
+backend/tmp/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/
+frontend/coverage/
+*.local
+
+# Keys, certificates, secrets
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Local databases / volumes
+pgdata/
+*.sqlite
+*.db
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
