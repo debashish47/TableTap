@@ -34,9 +34,11 @@ interface RequestOptions extends Omit<RequestInit, 'body'> {
   timeoutMs?: number;
   body?: unknown;
   csrfToken?: string;
+  csrfCookieName?: string;
 }
 
-const CSRF_COOKIE_NAME = 'tabletap_csrf';
+const DEFAULT_STAFF_CSRF_COOKIE = 'tabletap_csrf';
+const CUSTOMER_CSRF_COOKIE = 'tabletap_customer_csrf';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function readCookie(name: string): string | null {
@@ -58,7 +60,16 @@ function readCookie(name: string): string | null {
  * Uses HttpOnly cookie credentials + session-bound CSRF header (never localStorage).
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { timeoutMs = 8000, body, headers, signal, csrfToken, method = 'GET', ...rest } = options;
+  const {
+    timeoutMs = 8000,
+    body,
+    headers,
+    signal,
+    csrfToken,
+    csrfCookieName = DEFAULT_STAFF_CSRF_COOKIE,
+    method = 'GET',
+    ...rest
+  } = options;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
 
@@ -67,7 +78,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   const upperMethod = method.toUpperCase();
   const resolvedCSRF = MUTATING_METHODS.has(upperMethod)
-    ? (csrfToken ?? readCookie(CSRF_COOKIE_NAME))
+    ? (csrfToken ?? readCookie(csrfCookieName))
     : null;
 
   try {
@@ -253,5 +264,142 @@ export interface PublicQRContext {
 export function lookupPublicQR(qrToken: string, signal?: AbortSignal): Promise<PublicQRContext> {
   return apiRequest<PublicQRContext>(`/api/v1/public/qr/${encodeURIComponent(qrToken)}`, {
     signal,
+  });
+}
+
+// --- Phase 2: Staff table session controls ---
+
+export interface StaffActivateResult {
+  table_session_id: string;
+  activation_key: string;
+  expires_at: string;
+}
+
+export function staffActivateTable(
+  tableId: string,
+  csrfToken?: string,
+): Promise<StaffActivateResult> {
+  return apiRequest<StaffActivateResult>(
+    `/api/v1/staff/tables/${encodeURIComponent(tableId)}/activate`,
+    {
+      method: 'POST',
+      body: {},
+      csrfToken,
+    },
+  );
+}
+
+export function staffCloseTableSession(
+  sessionId: string,
+  csrfToken?: string,
+): Promise<{ status: string }> {
+  return apiRequest<{ status: string }>(
+    `/api/v1/staff/table-sessions/${encodeURIComponent(sessionId)}/close`,
+    {
+      method: 'POST',
+      csrfToken,
+    },
+  );
+}
+
+// --- Phase 2: Customer identity & guest table admission ---
+
+export interface CustomerProfile {
+  id: string;
+  name: string;
+  masked_phone: string;
+  profile_complete: boolean;
+}
+
+export interface OTPInitiatedResult {
+  verification_id: string;
+  masked_phone_number: string;
+  otp_expires_at: string;
+  resend_available_at: string;
+}
+
+export interface VerifyOTPResponse {
+  customer: CustomerProfile;
+  authenticated: boolean;
+  csrf_token: string;
+}
+
+export interface GuestSessionView {
+  table_session_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  table: {
+    id: string;
+    display_name: string;
+  };
+  status: string;
+  membership_id: string;
+}
+
+export function customerRegister(input: {
+  name: string;
+  phone_number: string;
+  date_of_birth: string;
+}): Promise<OTPInitiatedResult> {
+  return apiRequest<OTPInitiatedResult>('/api/v1/auth/register', {
+    method: 'POST',
+    body: input,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function customerSendOTP(input: {
+  phone_number: string;
+  purpose: 'LOGIN';
+}): Promise<OTPInitiatedResult> {
+  return apiRequest<OTPInitiatedResult>('/api/v1/auth/send-otp', {
+    method: 'POST',
+    body: input,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function customerVerifyOTP(input: {
+  verification_id: string;
+  otp: string;
+}): Promise<VerifyOTPResponse> {
+  return apiRequest<VerifyOTPResponse>('/api/v1/auth/verify-otp', {
+    method: 'POST',
+    body: input,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function customerLogout(csrfToken?: string): Promise<{ logged_out: boolean }> {
+  return apiRequest<{ logged_out: boolean }>('/api/v1/auth/logout', {
+    method: 'POST',
+    csrfToken,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function fetchCustomerMe(signal?: AbortSignal): Promise<CustomerProfile> {
+  return apiRequest<CustomerProfile>('/api/v1/customers/me', {
+    signal,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function fetchCurrentTableSession(signal?: AbortSignal): Promise<GuestSessionView | null> {
+  return apiRequest<GuestSessionView | null>('/api/v1/table-sessions/current', {
+    signal,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
+  });
+}
+
+export function guestActivateTable(
+  input: { qr_token: string; activation_key: string },
+  csrfToken?: string,
+): Promise<GuestSessionView> {
+  return apiRequest<GuestSessionView>('/api/v1/table-sessions/activate', {
+    method: 'POST',
+    body: input,
+    csrfToken,
+    csrfCookieName: CUSTOMER_CSRF_COOKIE,
   });
 }

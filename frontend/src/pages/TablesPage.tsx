@@ -8,15 +8,19 @@ import {
   createTable,
   fetchTables,
   regenerateTableQR,
+  staffActivateTable,
+  staffCloseTableSession,
   updateTable,
   type DiningTable,
   type QRGeneratedResult,
+  type StaffActivateResult,
 } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
 export function TablesPage() {
   const { staff, csrfToken } = useAuth();
   const isAdmin = staff?.role === 'ADMIN';
+  const canOperateTables = staff?.role === 'ADMIN' || staff?.role === 'WAITER';
 
   const [tables, setTables] = useState<DiningTable[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,6 +31,10 @@ export function TablesPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [revealedQR, setRevealedQR] = useState<QRGeneratedResult | null>(null);
+  const [activatedKey, setActivatedKey] = useState<{
+    tableName: string;
+    result: StaffActivateResult;
+  } | null>(null);
   const [busyTableId, setBusyTableId] = useState<string | null>(null);
 
   const loadTables = useCallback(async (signal?: AbortSignal) => {
@@ -107,12 +115,74 @@ export function TablesPage() {
     }
   }
 
+  async function handleActivateTable(table: DiningTable) {
+    setError(null);
+    setBusyTableId(table.id);
+    try {
+      const res = await staffActivateTable(table.id, csrfToken);
+      setActivatedKey({ tableName: table.display_name, result: res });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to activate table.');
+    } finally {
+      setBusyTableId(null);
+    }
+  }
+
+  async function handleCloseSession(sessionId: string) {
+    setError(null);
+    setBusyTableId(sessionId);
+    try {
+      await staffCloseTableSession(sessionId, csrfToken);
+      setActivatedKey(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to close table session.');
+    } finally {
+      setBusyTableId(null);
+    }
+  }
+
   const qrUrl = revealedQR
     ? `${window.location.origin}/q/${encodeURIComponent(revealedQR.qr_token)}`
     : '';
 
   return (
     <div className="space-y-5">
+      {activatedKey && (
+        <Card className="border-emerald-300 bg-emerald-50/50 print:hidden">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-stone-900">
+                Activation Key — {activatedKey.tableName}
+              </h2>
+              <p className="mt-1 text-xs text-stone-600">
+                Share this single-use key with the guest. Shown once and expires at{' '}
+                {new Date(activatedKey.result.expires_at).toLocaleTimeString()}.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                className="px-3 py-1.5 text-xs"
+                disabled={busyTableId === activatedKey.result.table_session_id}
+                onClick={() => void handleCloseSession(activatedKey.result.table_session_id)}
+              >
+                Close session
+              </Button>
+              <Button
+                variant="secondary"
+                className="px-3 py-1.5 text-xs"
+                onClick={() => setActivatedKey(null)}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </div>
+          <p className="mt-4 rounded-xl bg-white px-4 py-3 text-center text-3xl font-bold tracking-[0.35em] text-stone-900 shadow-inner">
+            {activatedKey.result.activation_key}
+          </p>
+        </Card>
+      )}
+
       {revealedQR && (
         <Card className="border-amber-300 bg-amber-50/40">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -218,24 +288,38 @@ export function TablesPage() {
                   <p className="text-xs text-stone-500">Table #{table.table_number}</p>
                 </div>
 
-                {isAdmin && (
+                {(canOperateTables || isAdmin) && (
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="secondary"
-                      className="px-3 py-1.5 text-xs"
-                      disabled={busyTableId === table.id}
-                      onClick={() => void handleRegenerateQR(table)}
-                    >
-                      Regenerate QR
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      className="px-3 py-1.5 text-xs"
-                      disabled={busyTableId === table.id}
-                      onClick={() => void handleToggleActive(table)}
-                    >
-                      {table.is_active ? 'Disable' : 'Enable'}
-                    </Button>
+                    {canOperateTables && table.is_active && (
+                      <Button
+                        variant="primary"
+                        className="px-3 py-1.5 text-xs"
+                        disabled={busyTableId === table.id}
+                        onClick={() => void handleActivateTable(table)}
+                      >
+                        Issue Key
+                      </Button>
+                    )}
+                    {isAdmin && (
+                      <>
+                        <Button
+                          variant="secondary"
+                          className="px-3 py-1.5 text-xs"
+                          disabled={busyTableId === table.id}
+                          onClick={() => void handleRegenerateQR(table)}
+                        >
+                          Regenerate QR
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          className="px-3 py-1.5 text-xs"
+                          disabled={busyTableId === table.id}
+                          onClick={() => void handleToggleActive(table)}
+                        >
+                          {table.is_active ? 'Disable' : 'Enable'}
+                        </Button>
+                      </>
+                    )}
                   </div>
                 )}
               </li>
