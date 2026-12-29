@@ -11,6 +11,7 @@ import {
 } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatMoneyMinor } from '../lib/money';
+import { useRealtimeSync } from '../lib/realtime';
 
 export function WaiterOrdersPage() {
   const { csrfToken } = useAuth();
@@ -36,17 +37,24 @@ export function WaiterOrdersPage() {
     }
   }, []);
 
+  const live = useRealtimeSync('/api/v1/staff/ws', () => {
+    void load();
+  });
+
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    const interval = window.setInterval(() => {
-      void load(controller.signal);
-    }, 5000);
+    const interval = window.setInterval(
+      () => {
+        void load(controller.signal);
+      },
+      live ? 15000 : 5000,
+    );
     return () => {
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [load]);
+  }, [load, live]);
 
   async function handleServe(orderId: string) {
     setError(null);
@@ -89,8 +97,15 @@ export function WaiterOrdersPage() {
     <div className="space-y-4">
       <Card className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-bold text-stone-900">Table Orders</h1>
-          <p className="text-xs text-stone-500">Auto-refreshes every 5 seconds.</p>
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg font-bold text-stone-900">Table Orders</h1>
+            <StatusBadge label={live ? 'Live' : 'Polling'} tone={live ? 'success' : 'neutral'} />
+          </div>
+          <p className="text-xs text-stone-500">
+            {live
+              ? 'Connected for real-time updates (REST sync fallback active).'
+              : 'Auto-refreshes every 5 seconds.'}
+          </p>
         </div>
         <Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => void load()}>
           Refresh

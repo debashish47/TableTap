@@ -5,6 +5,7 @@ import { Card } from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { ApiError, fetchMyOrders, type Order } from '../lib/api';
 import { formatMoneyMinor } from '../lib/money';
+import { useRealtimeSync } from '../lib/realtime';
 
 function statusTone(status: string): 'neutral' | 'success' | 'warning' | 'danger' {
   switch (status) {
@@ -49,17 +50,24 @@ export function OrdersPage() {
     }
   }, []);
 
+  const live = useRealtimeSync('/api/v1/customer/ws', () => {
+    void load();
+  });
+
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    const interval = window.setInterval(() => {
-      void load(controller.signal);
-    }, 5000);
+    const interval = window.setInterval(
+      () => {
+        void load(controller.signal);
+      },
+      live ? 15000 : 5000,
+    );
     return () => {
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [load]);
+  }, [load, live]);
 
   return (
     <div className="space-y-4">
@@ -77,7 +85,10 @@ export function OrdersPage() {
 
       <Card>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-bold text-stone-900">My Orders</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-stone-900">My Orders</h2>
+            <StatusBadge label={live ? 'Live' : 'Polling'} tone={live ? 'success' : 'neutral'} />
+          </div>
           <div className="flex gap-2">
             <Link
               to="/menu"

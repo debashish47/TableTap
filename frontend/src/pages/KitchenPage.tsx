@@ -4,6 +4,7 @@ import { Card } from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { ApiError, fetchStaffOrders, updateStaffOrderStatus, type Order } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useRealtimeSync } from '../lib/realtime';
 
 const FILTER_STATUSES = ['ALL', 'PLACED', 'ACCEPTED', 'PREPARING', 'READY'] as const;
 
@@ -39,17 +40,25 @@ export function KitchenPage() {
     [filter],
   );
 
+  const live = useRealtimeSync('/api/v1/staff/ws', () => {
+    void load();
+  });
+
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    const interval = window.setInterval(() => {
-      void load(controller.signal);
-    }, 5000);
+    // Keep polling as a reliable fallback if WebSockets drop or are unavailable.
+    const interval = window.setInterval(
+      () => {
+        void load(controller.signal);
+      },
+      live ? 15000 : 5000,
+    );
     return () => {
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [load]);
+  }, [load, live]);
 
   async function transition(orderId: string, status: string, reason?: string) {
     setError(null);
@@ -77,8 +86,15 @@ export function KitchenPage() {
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-lg font-bold text-stone-900">Kitchen Queue</h1>
-            <p className="text-xs text-stone-500">Auto-refreshes every 5 seconds.</p>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-bold text-stone-900">Kitchen Queue</h1>
+              <StatusBadge label={live ? 'Live' : 'Polling'} tone={live ? 'success' : 'neutral'} />
+            </div>
+            <p className="text-xs text-stone-500">
+              {live
+                ? 'Connected for real-time updates (REST sync fallback active).'
+                : 'Auto-refreshes every 5 seconds.'}
+            </p>
           </div>
           <Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => void load()}>
             Refresh
