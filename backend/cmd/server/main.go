@@ -11,6 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/tabletap/backend/internal/identity"
+	"github.com/tabletap/backend/internal/notification"
 	"github.com/tabletap/backend/internal/platform/audit"
 	"github.com/tabletap/backend/internal/platform/config"
 	"github.com/tabletap/backend/internal/platform/database"
@@ -83,15 +85,54 @@ func main() {
 		LoginRateLimitPerMin: cfg.LoginRateLimitPerMin,
 	})
 
+	var otpSender notification.OTPSender
+	switch cfg.OTPProvider {
+	case "local":
+		if cfg.IsProduction() {
+			log.Error("local OTP provider is forbidden in production")
+			os.Exit(1)
+		}
+		log.Warn("using local dev OTP provider; codes will be printed to stdout for local testing only")
+		otpSender = notification.NewLocalDevOTPSender(os.Stdout)
+	default:
+		log.Error("unsupported OTP_PROVIDER configured", slog.String("provider", cfg.OTPProvider))
+		os.Exit(1)
+	}
+
+	identityRepo := identity.NewPostgresRepository(db)
+	identitySvc := identity.NewService(identityRepo, otpSender, auditor, identity.ServiceConfig{
+		HMACSecret:     cfg.OTPHMACSecret,
+		OTPTTL:         cfg.OTPTTL,
+		ResendCooldown: cfg.OTPResendCooldown,
+		MaxAttempts:    cfg.OTPMaxAttempts,
+		SessionTTL:     cfg.CustomerSessionTTL,
+	})
+	identityHandler := identity.NewHandler(identitySvc, identity.HandlerConfig{
+		SessionCookieName: cfg.CustomerCookieName,
+		CSRFCookieName:    cfg.CustomerCSRFCookieName,
+		SecureCookies:     cfg.IsProduction(),
+	})
+
 	tableRepo := table.NewPostgresRepository(db)
 	tableSvc := table.NewService(tableRepo, auditor)
 	tableHandler := table.NewHandler(tableSvc)
 
+	sessionRepo := table.NewPostgresSessionRepository(db)
+	sessionSvc := table.NewSessionService(sessionRepo, auditor, table.SessionServiceConfig{
+		HMACSecret:  cfg.OTPHMACSecret,
+		KeyTTL:      cfg.ActivationKeyTTL,
+		MaxAttempts: cfg.ActivationKeyMaxAttempt,
+	})
+	sessionHandler := table.NewSessionHandler(sessionSvc)
+
 	srv := server.New(cfg, log, server.Dependencies{
-		Pinger:       db,
-		StaffService: staffSvc,
-		StaffHandler: staffHandler,
-		TableHandler: tableHandler,
+		Pinger:          db,
+		StaffService:    staffSvc,
+		StaffHandler:    staffHandler,
+		IdentityService: identitySvc,
+		IdentityHandler: identityHandler,
+		TableHandler:    tableHandler,
+		SessionHandler:  sessionHandler,
 	})
 
 	errCh := make(chan error, 1)

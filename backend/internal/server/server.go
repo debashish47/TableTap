@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/tabletap/backend/internal/identity"
 	"github.com/tabletap/backend/internal/platform/config"
 	"github.com/tabletap/backend/internal/platform/health"
 	"github.com/tabletap/backend/internal/platform/httpx"
@@ -13,10 +14,13 @@ import (
 
 // Dependencies groups domain services and handlers wired into the HTTP server.
 type Dependencies struct {
-	Pinger       health.Pinger
-	StaffService *staff.Service
-	StaffHandler *staff.Handler
-	TableHandler *table.Handler
+	Pinger          health.Pinger
+	StaffService    *staff.Service
+	StaffHandler    *staff.Handler
+	IdentityService *identity.Service
+	IdentityHandler *identity.Handler
+	TableHandler    *table.Handler
+	SessionHandler  *table.SessionHandler
 }
 
 // New constructs the configured HTTP handler and server timeouts.
@@ -44,6 +48,27 @@ func New(cfg config.Config, log *slog.Logger, deps Dependencies) *http.Server {
 			mux.Handle("POST /api/v1/staff/tables", chain(http.HandlerFunc(deps.TableHandler.Create), requireAuth, staff.RequireCSRF, requireAdmin))
 			mux.Handle("PATCH /api/v1/staff/tables/{id}", chain(http.HandlerFunc(deps.TableHandler.Update), requireAuth, staff.RequireCSRF, requireAdmin))
 			mux.Handle("POST /api/v1/staff/tables/{id}/qr/regenerate", chain(http.HandlerFunc(deps.TableHandler.RegenerateQR), requireAuth, staff.RequireCSRF, requireAdmin))
+		}
+
+		if deps.SessionHandler != nil {
+			requireFloorStaff := staff.RequireRoles(staff.RoleWaiter, staff.RoleAdmin)
+			mux.Handle("POST /api/v1/staff/tables/{id}/activate", chain(http.HandlerFunc(deps.SessionHandler.StaffActivate), requireAuth, staff.RequireCSRF, requireFloorStaff))
+			mux.Handle("POST /api/v1/staff/table-sessions/{session_id}/close", chain(http.HandlerFunc(deps.SessionHandler.StaffCloseSession), requireAuth, staff.RequireCSRF, requireFloorStaff))
+		}
+	}
+
+	if deps.IdentityService != nil && deps.IdentityHandler != nil {
+		requireCustomer := identity.RequireAuth(deps.IdentityService, cfg.CustomerCookieName)
+		mux.HandleFunc("POST /api/v1/auth/register", deps.IdentityHandler.Register)
+		mux.HandleFunc("POST /api/v1/auth/send-otp", deps.IdentityHandler.SendOTP)
+		mux.HandleFunc("POST /api/v1/auth/verify-otp", deps.IdentityHandler.VerifyOTP)
+		mux.Handle("POST /api/v1/auth/logout", chain(http.HandlerFunc(deps.IdentityHandler.Logout), requireCustomer, identity.RequireCSRF))
+		mux.Handle("GET /api/v1/customers/me", chain(http.HandlerFunc(deps.IdentityHandler.Me), requireCustomer))
+		mux.Handle("PATCH /api/v1/customers/me", chain(http.HandlerFunc(deps.IdentityHandler.UpdateMe), requireCustomer, identity.RequireCSRF))
+
+		if deps.SessionHandler != nil {
+			mux.Handle("POST /api/v1/table-sessions/activate", chain(http.HandlerFunc(deps.SessionHandler.GuestActivate), requireCustomer, identity.RequireCSRF))
+			mux.Handle("GET /api/v1/table-sessions/current", chain(http.HandlerFunc(deps.SessionHandler.GuestCurrent), requireCustomer))
 		}
 	}
 
